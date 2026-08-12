@@ -17,16 +17,21 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:hint="http://10.0.2.2:11434"
+            android:hint="https://ollama.com"
             android:inputType="textUri"
             android:singleLine="true"
             android:importantForAutofill="no" />
 
-        <Spinner
-            android:id="@+id/modelSpinner"
+        <AutoCompleteTextView
+            android:id="@+id/modelInput"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_weight="1" />
+            android:layout_weight="1"
+            android:hint="model (e.g. gpt-oss:120b)"
+            android:completionThreshold="1"
+            android:inputType="text"
+            android:singleLine="true"
+            android:importantForAutofill="no" />
 
         <Button
             android:id="@+id/refreshBtn"

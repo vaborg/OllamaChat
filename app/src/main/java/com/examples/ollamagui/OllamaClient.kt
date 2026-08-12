@@ -42,10 +42,17 @@ class OllamaClient {
         activeCall?.cancel()
     }
 
-    /** GET /api/tags — blocking; call from a background dispatcher. */
-    fun listModels(host: String): List<String> {
+    /** Attach "Authorization: Bearer <key>" when a key is present (required for
+     *  Ollama Cloud at https://ollama.com; harmless/ignored for local servers). */
+    private fun Request.Builder.auth(key: String): Request.Builder =
+        if (key.isNotBlank()) header("Authorization", "Bearer ${key.trim()}") else this
+
+    /** GET /api/tags — blocking; call from a background dispatcher.
+     *  Note: against the cloud host this may return an empty list rather than the
+     *  cloud catalogue, so the caller falls back to a preset list. */
+    fun listModels(host: String, apiKey: String): List<String> {
         val url = host.trimEnd('/') + "/api/tags"
-        val req = Request.Builder().url(url).get().build()
+        val req = Request.Builder().url(url).get().auth(apiKey).build()
         http.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
             val body = resp.body?.string().orEmpty()
@@ -110,6 +117,7 @@ class OllamaClient {
         val req = Request.Builder()
             .url(url)
             .post(body.toRequestBody("application/json".toMediaType()))
+            .auth(params.apiKey)
             .build()
 
         val call = http.newCall(req)

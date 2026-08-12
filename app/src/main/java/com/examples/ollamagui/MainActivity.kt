@@ -41,6 +41,17 @@ class MainActivity : AppCompatActivity() {
     private var streamJob: Job? = null
     private var busy = false
 
+    // Suggestions shown when /api/tags returns nothing (typical for the cloud
+    // host). The field stays editable, so edit these or type any current name
+    // from the Ollama cloud models page.
+    private val cloudPresets = listOf(
+        "gpt-oss:120b",
+        "gpt-oss:20b",
+        "qwen3-vl:235b-cloud",
+        "glm-5:cloud",
+        "deepseek-v3.1:671b-cloud"
+    )
+
     // ---- activity-result launchers (registered before STARTED) -------------
 
     private val pickImage =
@@ -80,10 +91,18 @@ class MainActivity : AppCompatActivity() {
         binding.chatList.layoutManager = LinearLayoutManager(this)
         binding.chatList.adapter = adapter
 
+        // restore persisted settings
+        params.apiKey = SecureStore.get(this, SecureStore.KEY_API, params.apiKey)
+        params.host = SecureStore.get(this, SecureStore.KEY_HOST, params.host)
+        params.model = SecureStore.get(this, SecureStore.KEY_MODEL, params.model)
+
         binding.hostEdit.setText(params.host)
         binding.streamSwitch.isChecked = params.stream
         binding.thinkSwitch.isChecked = params.think
         binding.historySwitch.isChecked = params.history
+
+        setupModelInput()
+        if (params.model.isNotEmpty()) binding.modelInput.setText(params.model)
 
         binding.refreshBtn.setOnClickListener { loadModels() }
         binding.sendBtn.setOnClickListener { send() }
@@ -110,23 +129,33 @@ class MainActivity : AppCompatActivity() {
         return true
     }
 
-    // ---- model list --------------------------------------------------------
+    // ---- model field -------------------------------------------------------
+
+    private fun setupModelInput() {
+        binding.modelInput.threshold = 1
+        binding.modelInput.setAdapter(
+            ArrayAdapter(this, android.R.layout.simple_list_item_1, cloudPresets)
+        )
+        binding.modelInput.setOnClickListener { binding.modelInput.showDropDown() }
+    }
 
     private fun loadModels() {
-        val host = binding.hostEdit.text.toString().trim().ifEmpty { params.host }
+        params.host = binding.hostEdit.text.toString().trim().ifEmpty { params.host }
         setStatus("Loading models\u2026")
         lifecycleScope.launch {
-            try {
-                val list = withContext(Dispatchers.IO) { client.listModels(host) }
-                binding.modelSpinner.adapter = ArrayAdapter(
-                    this@MainActivity,
-                    android.R.layout.simple_spinner_dropdown_item,
-                    list
-                )
-                setStatus(if (list.isEmpty()) "No models found" else "${list.size} model(s)")
+            val list = try {
+                withContext(Dispatchers.IO) { client.listModels(params.host, params.apiKey) }
             } catch (e: Exception) {
-                setStatus("Model load failed: ${e.message}")
+                emptyList()
             }
+            val suggestions = if (list.isEmpty()) cloudPresets else list
+            binding.modelInput.setAdapter(
+                ArrayAdapter(this@MainActivity, android.R.layout.simple_list_item_1, suggestions)
+            )
+            setStatus(
+                if (list.isEmpty()) "No list from host \u2014 type a model (presets available)"
+                else "${list.size} model(s)"
+            )
         }
     }
 
@@ -139,9 +168,9 @@ class MainActivity : AppCompatActivity() {
             setStatus("Type a message first")
             return
         }
-        val model = binding.modelSpinner.selectedItem?.toString().orEmpty()
+        val model = binding.modelInput.text.toString().trim()
         if (model.isEmpty()) {
-            setStatus("Pick a model (tap \u21BB to load)")
+            setStatus("Enter a model name")
             return
         }
 
@@ -150,6 +179,9 @@ class MainActivity : AppCompatActivity() {
         params.stream = binding.streamSwitch.isChecked
         params.think = binding.thinkSwitch.isChecked
         params.history = binding.historySwitch.isChecked
+
+        SecureStore.put(this, SecureStore.KEY_HOST, params.host)
+        SecureStore.put(this, SecureStore.KEY_MODEL, params.model)
 
         val history = messages.toList()
         val images = pendingImages.toList()
@@ -252,7 +284,7 @@ class MainActivity : AppCompatActivity() {
         createDoc.launch("chat.txt")
     }
 
-    // ---- options dialog (endpoint + sampling knobs) ------------------------
+    // ---- options dialog (API key, endpoint, sampling knobs) ----------------
 
     private fun showOptions() {
         val pad = dp(16)
@@ -260,6 +292,13 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad, pad, pad)
         }
+
+        val key = EditText(this).apply {
+            setText(params.apiKey)
+            hint = "Bearer key for cloud (ollama.com)"
+            isSingleLine = true
+        }
+        root.addView(labeled("API key", key))
 
         val endpoint = Spinner(this).apply {
             adapter = ArrayAdapter(
@@ -290,6 +329,8 @@ class MainActivity : AppCompatActivity() {
             .setTitle("Options")
             .setView(scroll)
             .setPositiveButton("OK") { _, _ ->
+                params.apiKey = key.text.toString().trim()
+                SecureStore.put(this, SecureStore.KEY_API, params.apiKey)
                 params.endpoint =
                     if (endpoint.selectedItemPosition == 1) "/api/generate" else "/api/chat"
                 params.temperature = temp.text.toString()
@@ -298,7 +339,7 @@ class MainActivity : AppCompatActivity() {
                 params.numPredict = npred.text.toString()
                 params.seed = seed.text.toString()
                 params.keepAlive = keep.text.toString()
-                setStatus("Endpoint ${params.endpoint}")
+                setStatus("Options saved")
             }
             .setNegativeButton("Cancel", null)
             .show()

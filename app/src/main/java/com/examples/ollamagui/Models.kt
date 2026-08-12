@@ -10,10 +10,15 @@ data class ChatMessage(
 )
 
 /** Everything the request builder needs. Strings are kept raw and parsed lazily
- *  so an empty field simply drops out of the JSON rather than sending 0. */
+ *  so an empty field simply drops out of the JSON rather than sending 0.
+ *
+ *  Default host is Ollama Cloud (https://ollama.com). For a local server use
+ *  http://<machine-ip>:11434, or http://10.0.2.2:11434 from the emulator.
+ *  `apiKey` is sent as "Authorization: Bearer <key>" and is required for cloud. */
 data class GenParams(
-    var host: String = "http://10.0.2.2:11434",
+    var host: String = "https://ollama.com",
     var model: String = "",
+    var apiKey: String = "",
     var endpoint: String = "/api/chat",   // or "/api/generate"
     var stream: Boolean = true,
     var think: Boolean = false,
