@@ -1,4 +1,7 @@
+// AGP 8.2.2 is pinned deliberately: it clears the version check under
+// Gradle 8.2, which is what the GitHub Actions runner uses here. Bumping AGP
+// without also raising the Gradle version in the workflow will break CI.
 plugins {
     id 'com.android.application' version '8.2.2' apply false
-    id 'org.jetbrains.kotlin.android' version '1.9.24' apply false
+    id 'org.jetbrains.kotlin.android' version '1.9.22' apply false
 }

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <item
+        android:id="@+id/action_options"
+        android:title="Options\u2026"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_attach"
+        android:title="Attach image\u2026"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_new"
+        android:title="New chat"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_copy"
+        android:title="Copy reply"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_save"
+        android:title="Save chat\u2026"
+        app:showAsAction="never" />
+</menu>
