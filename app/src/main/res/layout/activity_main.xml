@@ -71,7 +71,14 @@
                 android:id="@+id/historySwitch"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:layout_marginEnd="12dp"
                 android:text="History" />
+
+            <com.google.android.material.switchmaterial.SwitchMaterial
+                android:id="@+id/webSwitch"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Web" />
         </LinearLayout>
     </HorizontalScrollView>
 
