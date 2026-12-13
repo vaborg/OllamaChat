@@ -62,7 +62,7 @@
 
 ## Главный экран
 
-![Screenshot of App](OC_screen.png)
+![Screenshot of App](OC_screen.jpg)
 
 | Элемент | Что делает |
 |---|---|
