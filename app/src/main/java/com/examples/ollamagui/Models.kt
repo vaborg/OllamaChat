@@ -5,6 +5,7 @@ data class ChatMessage(
     val role: String,            // "user" or "assistant"
     var content: String = "",
     var thinking: String = "",
+    var activity: String = "",       // web-tool lines ("🔎 searching: …"); never sent to the model
     var expanded: Boolean = false,   // is the thinking block open?
     var streaming: Boolean = false
 )
@@ -14,7 +15,8 @@ data class ChatMessage(
  *
  *  Default host is Ollama Cloud (https://ollama.com). For a local server use
  *  http://<machine-ip>:11434, or http://10.0.2.2:11434 from the emulator.
- *  `apiKey` is sent as "Authorization: Bearer <key>" and is required for cloud. */
+ *  `apiKey` is sent as "Authorization: Bearer <key>" and is required for cloud
+ *  and for web search (always https://ollama.com, whatever the chat host). */
 data class GenParams(
     var host: String = "https://ollama.com",
     var model: String = "",
@@ -23,6 +25,7 @@ data class GenParams(
     var stream: Boolean = true,
     var think: Boolean = false,
     var history: Boolean = true,
+    var web: Boolean = false,             // offer web_search / web_fetch tools (/api/chat only)
     var temperature: String = "",
     var topP: String = "",
     var numCtx: String = "",

@@ -1,5 +1,9 @@
 package com.examples.ollamagui
 
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.method.LinkMovementMethod
+import android.text.style.URLSpan
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -13,7 +17,31 @@ class ChatAdapter(private val items: List<ChatMessage>) :
         val role: TextView = v.findViewById(R.id.roleLabel)
         val thinkHeader: TextView = v.findViewById(R.id.thinkHeader)
         val thinkBody: TextView = v.findViewById(R.id.thinkBody)
+        val activity: TextView = v.findViewById(R.id.activityText)
         val content: TextView = v.findViewById(R.id.contentText)
+
+        init {
+            // Selectable first (XML), then the link movement method: links open
+            // on tap and long-press selection keeps working.
+            for (t in listOf(thinkBody, content)) {
+                t.setTextIsSelectable(true)
+                t.movementMethod = LinkMovementMethod.getInstance()
+            }
+        }
+    }
+
+    /** Make http(s) URLs tappable; URLSpan opens them with ACTION_VIEW. */
+    private fun linkify(text: String): CharSequence {
+        val ranges = WebTools.findUrls(text)
+        if (ranges.isEmpty()) return text
+        val sp = SpannableString(text)
+        for (r in ranges) {
+            sp.setSpan(
+                URLSpan(text.substring(r)), r.first, r.last + 1,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+        }
+        return sp
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
@@ -47,7 +75,7 @@ class ChatAdapter(private val items: List<ChatMessage>) :
             }
             if (m.expanded) {
                 h.thinkBody.visibility = View.VISIBLE
-                h.thinkBody.text = m.thinking
+                h.thinkBody.text = linkify(m.thinking)
             } else {
                 h.thinkBody.visibility = View.GONE
             }
@@ -56,6 +84,13 @@ class ChatAdapter(private val items: List<ChatMessage>) :
             h.thinkBody.visibility = View.GONE
         }
 
-        h.content.text = if (m.content.isEmpty() && m.streaming) "\u2026" else m.content
+        if (m.activity.isNotEmpty()) {
+            h.activity.visibility = View.VISIBLE
+            h.activity.text = m.activity
+        } else {
+            h.activity.visibility = View.GONE
+        }
+
+        h.content.text = if (m.content.isEmpty() && m.streaming) "\u2026" else linkify(m.content)
     }
 }

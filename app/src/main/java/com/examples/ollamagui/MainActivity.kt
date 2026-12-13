@@ -179,6 +179,7 @@ class MainActivity : AppCompatActivity() {
         params.stream = binding.streamSwitch.isChecked
         params.think = binding.thinkSwitch.isChecked
         params.history = binding.historySwitch.isChecked
+        params.web = binding.webSwitch.isChecked
 
         SecureStore.put(this, SecureStore.KEY_HOST, params.host)
         SecureStore.put(this, SecureStore.KEY_MODEL, params.model)
@@ -191,6 +192,9 @@ class MainActivity : AppCompatActivity() {
         else (if (text.isEmpty()) "" else "$text\n") + "[${images.size} image(s) attached]"
         messages.add(ChatMessage("user", content = shown))
         val assistant = ChatMessage("assistant", streaming = true)
+        if (params.web && params.endpoint != "/api/chat") {
+            assistant.activity = WEB_NEEDS_CHAT   // sent without tools
+        }
         messages.add(assistant)
         val idx = messages.size - 1          // stable while streaming (no other edits)
         adapter.notifyItemRangeInserted(idx - 1, 2)
@@ -202,7 +206,9 @@ class MainActivity : AppCompatActivity() {
 
         streamJob = lifecycleScope.launch {
             try {
-                client.stream(params, body).collect { ev ->
+                // Snapshot: the Options dialog may edit `params` while a
+                // multi-round web search is still running.
+                client.stream(params.copy(), body).collect { ev ->
                     when (ev) {
                         is Ev.ThinkStart -> assistant.expanded = true
                         is Ev.Think -> {
@@ -217,6 +223,13 @@ class MainActivity : AppCompatActivity() {
                         is Ev.Content -> {
                             assistant.content += ev.text
                             adapter.notifyItemChanged(idx)
+                            scrollToEnd()
+                        }
+                        is Ev.Activity -> {
+                            assistant.activity +=
+                                (if (assistant.activity.isEmpty()) "" else "\n") + ev.text
+                            adapter.notifyItemChanged(idx)
+                            setStatus(ev.text)
                             scrollToEnd()
                         }
                         is Ev.Done -> setStatus(ev.status)
@@ -275,6 +288,7 @@ class MainActivity : AppCompatActivity() {
         val sb = StringBuilder()
         for (m in messages) {
             sb.append(if (m.role == "user") "You:\n" else "Assistant:\n")
+            if (m.activity.isNotEmpty()) sb.append(m.activity).append("\n")
             if (m.thinking.isNotEmpty()) {
                 sb.append("[thinking]\n").append(m.thinking).append("\n[/thinking]\n")
             }
@@ -381,4 +395,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    companion object {
+        private const val WEB_NEEDS_CHAT = "Web search needs /api/chat (Options)"
+    }
 }

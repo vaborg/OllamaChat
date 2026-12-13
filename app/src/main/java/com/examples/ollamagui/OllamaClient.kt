@@ -22,6 +22,7 @@ sealed class Ev {
     data class Think(val text: String) : Ev()
     object ThinkEnd : Ev()
     data class Content(val text: String) : Ev()
+    data class Activity(val text: String) : Ev()   // web tool use, shown above the reply
     data class Done(val status: String) : Ev()
     data class Err(val message: String) : Ev()
 }
@@ -34,11 +35,22 @@ class OllamaClient {
         .callTimeout(0, TimeUnit.SECONDS)
         .build()
 
+    /** Same pool, but web tool calls must not hang forever. */
+    private val webHttp = http.newBuilder()
+        .readTimeout(30, TimeUnit.SECONDS)
+        .callTimeout(60, TimeUnit.SECONDS)
+        .build()
+
     @Volatile
     private var activeCall: Call? = null
 
-    /** Abort the in-flight streaming request, if any (wired to the Stop button). */
+    @Volatile
+    private var cancelled = false
+
+    /** Abort the in-flight request, if any (wired to the Stop button). Also
+     *  stops a web-tool round between HTTP calls. */
     fun cancel() {
+        cancelled = true
         activeCall?.cancel()
     }
 
@@ -103,6 +115,7 @@ class OllamaClient {
             if (imagesB64.isNotEmpty()) user.put("images", JSONArray(imagesB64))
             messages.put(user)
             root.put("messages", messages)
+            if (params.web) root.put("tools", WebTools.toolsJson())
         } else {
             root.put("prompt", userText)
             if (imagesB64.isNotEmpty()) root.put("images", JSONArray(imagesB64))
@@ -111,8 +124,78 @@ class OllamaClient {
     }
 
     /** POST the request and stream events. Cancellation-safe: pressing Stop
-     *  cancels the OkHttp call, which unblocks the read and ends the flow. */
+     *  cancels the OkHttp call, which unblocks the read and ends the flow.
+     *
+     *  With web tools on (/api/chat + params.web), this is a loop: when the
+     *  model answers with tool_calls, run them against Ollama's web API, add
+     *  the assistant + tool messages to the request and POST again. After
+     *  MAX_ROUNDS tool rounds the tools are removed so the model must answer. */
     fun stream(params: GenParams, body: String): Flow<Ev> = flow {
+        cancelled = false
+        var useTools = params.web && params.endpoint == "/api/chat"
+        val root = JSONObject(body)
+        var rounds = 0
+        var anyContent = false
+        var keyWarned = false
+        try {
+            while (true) {
+                val st = RoundState(separator = if (anyContent) "\n\n" else "")
+                if (!runRound(params, root.toString(), st)) return@flow   // error emitted
+                if (st.content.isNotEmpty()) anyContent = true
+
+                if (!useTools || st.calls.isEmpty()) {
+                    emit(Ev.Done("Done"))
+                    return@flow
+                }
+
+                rounds++
+                val messages = root.getJSONArray("messages")
+                messages.put(
+                    JSONObject()
+                        .put("role", "assistant")
+                        .put("content", st.content.toString())
+                        .put("tool_calls", WebTools.normalizeToolCalls(st.rawCalls))
+                )
+                for (call in st.calls) {
+                    emit(Ev.Activity(WebTools.activityLine(call)))
+                    val result = if (params.apiKey.isBlank()) {
+                        if (!keyWarned) {
+                            emit(Ev.Activity(NO_KEY_MSG))
+                            keyWarned = true
+                        }
+                        "Error: no Ollama API key configured"
+                    } else {
+                        runTool(call, params.apiKey)
+                    }
+                    messages.put(
+                        JSONObject()
+                            .put("role", "tool")
+                            .put("tool_name", call.name)
+                            .put("content", result)
+                    )
+                }
+                if (rounds >= WebTools.MAX_ROUNDS) {
+                    root.remove("tools")
+                    useTools = false   // next round is final whatever the model sends
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (cancelled) emit(Ev.Done("Stopped"))
+            else emit(Ev.Err(e.message ?: e.toString()))
+        } finally {
+            activeCall = null
+        }
+    }.flowOn(Dispatchers.IO)
+
+    /** One POST to the chat host; emits thinking/content events and collects
+     *  tool calls into [st]. Returns false if an error event was emitted. */
+    private suspend fun FlowCollector<Ev>.runRound(
+        params: GenParams,
+        body: String,
+        st: RoundState
+    ): Boolean {
         val url = params.host.trimEnd('/') + params.endpoint
         val req = Request.Builder()
             .url(url)
@@ -120,49 +203,88 @@ class OllamaClient {
             .auth(params.apiKey)
             .build()
 
-        val call = http.newCall(req)
-        activeCall = call
-        try {
-            call.execute().use { resp ->
-                val respBody = resp.body
-                if (respBody == null) {
-                    emit(Ev.Err("Empty response (HTTP ${resp.code})"))
-                    return@use
-                }
-                if (!resp.isSuccessful) {
-                    val txt = respBody.string()
-                    val msg = try {
-                        JSONObject(txt).optString("error", txt)
-                    } catch (e: Exception) {
-                        txt
-                    }
-                    emit(Ev.Err("HTTP ${resp.code}: ${msg.take(300)}"))
-                    return@use
-                }
-
-                var thinkOpen = false
-                if (params.stream) {
-                    val source = respBody.source()
-                    while (true) {
-                        val line = source.readUtf8Line() ?: break
-                        if (line.isBlank()) continue
-                        thinkOpen = handleLine(line, params.endpoint, thinkOpen)
-                    }
-                } else {
-                    thinkOpen = handleLine(respBody.string(), params.endpoint, thinkOpen)
-                }
-                if (thinkOpen) emit(Ev.ThinkEnd)
-                emit(Ev.Done("Done"))
+        val call = startCall(http, req)
+        call.execute().use { resp ->
+            val respBody = resp.body
+            if (respBody == null) {
+                emit(Ev.Err("Empty response (HTTP ${resp.code})"))
+                return false
             }
-        } catch (e: CancellationException) {
-            throw e
+            if (!resp.isSuccessful) {
+                val txt = respBody.string()
+                val msg = try {
+                    JSONObject(txt).optString("error", txt)
+                } catch (e: Exception) {
+                    txt
+                }
+                emit(Ev.Err("HTTP ${resp.code}: ${msg.take(300)}"))
+                return false
+            }
+
+            if (params.stream) {
+                val source = respBody.source()
+                while (true) {
+                    val line = source.readUtf8Line() ?: break
+                    if (line.isBlank()) continue
+                    handleLine(line, params.endpoint, st)
+                }
+            } else {
+                handleLine(respBody.string(), params.endpoint, st)
+            }
+            if (st.thinkOpen) {
+                emit(Ev.ThinkEnd)
+                st.thinkOpen = false
+            }
+            return !st.failed
+        }
+    }
+
+    /** Run one web tool against ollama.com. Returns the text handed back to the
+     *  model; failures become "Error: …" text so the model can carry on. A Stop
+     *  press is rethrown so the whole flow ends. */
+    private fun runTool(call: ToolCall, apiKey: String): String {
+        val (url, payload) = when (call.name) {
+            "web_search" -> WebTools.SEARCH_URL to JSONObject()
+                .put("query", call.args.optString("query", ""))
+                .put("max_results", WebTools.MAX_RESULTS)
+            "web_fetch" -> WebTools.FETCH_URL to JSONObject()
+                .put("url", call.args.optString("url", ""))
+            else -> return "Error: unknown tool ${call.name}"
+        }
+        val req = Request.Builder()
+            .url(url)
+            .post(payload.toString().toRequestBody("application/json".toMediaType()))
+            .auth(apiKey)
+            .build()
+        return try {
+            startCall(webHttp, req).execute().use { resp ->
+                val txt = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) "Error: HTTP ${resp.code}"
+                else if (call.name == "web_search") WebTools.formatSearch(txt)
+                else WebTools.formatFetch(txt)
+            }
+        } catch (e: IOException) {
+            if (cancelled) throw e
+            "Error: ${e.message ?: e.toString()}"
         } catch (e: Exception) {
-            if (call.isCanceled()) emit(Ev.Done("Stopped"))
-            else emit(Ev.Err(e.message ?: e.toString()))
+            "Error: bad response (${e.message})"
         } finally {
             activeCall = null
         }
-    }.flowOn(Dispatchers.IO)
+    }
+
+    /** Register the call so Stop can cancel it; refuse to start after Stop. */
+    private fun startCall(client: OkHttpClient, req: Request): Call {
+        if (cancelled) throw IOException("Canceled")
+        val call = client.newCall(req)
+        activeCall = call
+        if (cancelled) call.cancel()   // Stop raced in between
+        return call
+    }
+
+    companion object {
+        const val NO_KEY_MSG = "Web search needs an API key (Options)"
+    }
 
     private fun putDouble(o: JSONObject, key: String, raw: String) {
         val s = raw.trim()
@@ -177,23 +299,34 @@ class OllamaClient {
     }
 }
 
-/** Parse one NDJSON object and emit the pieces. Returns the new thinking state. */
+/** Per-request parse state. `separator` is emitted once before the first
+ *  content of this round, so answers from successive tool rounds don't run
+ *  together. */
+internal class RoundState(var separator: String = "") {
+    var thinkOpen = false
+    var failed = false
+    val content = StringBuilder()
+    val rawCalls = JSONArray()
+    val calls = ArrayList<ToolCall>()
+}
+
+/** Parse one NDJSON object, emit the pieces and collect tool calls into [st]. */
 private suspend fun FlowCollector<Ev>.handleLine(
     line: String,
     endpoint: String,
-    thinkOpenIn: Boolean
-): Boolean {
-    var thinkOpen = thinkOpenIn
+    st: RoundState
+) {
     val obj = try {
         JSONObject(line)
     } catch (e: Exception) {
-        return thinkOpen   // skip keep-alive blanks / partial noise
+        return   // skip keep-alive blanks / partial noise
     }
 
     val error = obj.optString("error", "")
     if (error.isNotEmpty()) {
         emit(Ev.Err(error))
-        return thinkOpen
+        st.failed = true
+        return
     }
 
     var piece = ""
@@ -202,6 +335,11 @@ private suspend fun FlowCollector<Ev>.handleLine(
         obj.optJSONObject("message")?.let { m ->
             piece = m.optString("content", "")
             think = m.optString("thinking", "")
+            // Tool calls may arrive in any chunk (often one with empty content).
+            m.optJSONArray("tool_calls")?.let { arr ->
+                for (i in 0 until arr.length()) st.rawCalls.put(arr.get(i))
+            }
+            st.calls.addAll(WebTools.parseToolCalls(m))
         }
     } else {
         piece = obj.optString("response", "")
@@ -209,18 +347,22 @@ private suspend fun FlowCollector<Ev>.handleLine(
     }
 
     if (think.isNotEmpty()) {
-        if (!thinkOpen) {
+        if (!st.thinkOpen) {
             emit(Ev.ThinkStart)
-            thinkOpen = true
+            st.thinkOpen = true
         }
         emit(Ev.Think(think))
     }
     if (piece.isNotEmpty()) {
-        if (thinkOpen) {
+        if (st.thinkOpen) {
             emit(Ev.ThinkEnd)
-            thinkOpen = false
+            st.thinkOpen = false
         }
+        if (st.separator.isNotEmpty()) {
+            emit(Ev.Content(st.separator))
+            st.separator = ""
+        }
+        st.content.append(piece)
         emit(Ev.Content(piece))
     }
-    return thinkOpen
 }

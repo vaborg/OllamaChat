@@ -38,6 +38,15 @@
         android:visibility="gone" />
 
     <TextView
+        android:id="@+id/activityText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:textSize="12sp"
+        android:textColor="#8B949E"
+        android:visibility="gone" />
+
+    <TextView
         android:id="@+id/contentText"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
