@@ -283,13 +283,13 @@ class OllamaClient {
     }
 
     companion object {
-        const val NO_KEY_MSG = "Web search needs an API key (Options)"
+        const val NO_KEY_MSG = "Web search needs an API key (Config)"
     }
 
     private fun putDouble(o: JSONObject, key: String, raw: String) {
         val s = raw.trim()
         if (s.isEmpty()) return
-        s.toDoubleOrNull()?.let { o.put(key, it) }
+        s.replace(',', '.').toDoubleOrNull()?.let { o.put(key, it) }
     }
 
     private fun putInt(o: JSONObject, key: String, raw: String) {

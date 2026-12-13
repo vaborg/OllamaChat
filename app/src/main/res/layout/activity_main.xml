@@ -5,82 +5,42 @@
     android:orientation="vertical"
     android:padding="8dp">
 
-    <!-- host + model + refresh -->
+    <!-- model dropdown + refresh -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
         android:gravity="center_vertical">
 
-        <EditText
-            android:id="@+id/hostEdit"
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/modelLayout"
+            style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:hint="https://ollama.com"
-            android:inputType="textUri"
-            android:singleLine="true"
-            android:importantForAutofill="no" />
+            android:hint="Model">
 
-        <AutoCompleteTextView
-            android:id="@+id/modelInput"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:hint="model (e.g. gpt-oss:120b)"
-            android:completionThreshold="1"
-            android:inputType="text"
-            android:singleLine="true"
-            android:importantForAutofill="no" />
+            <com.google.android.material.textfield.MaterialAutoCompleteTextView
+                android:id="@+id/modelInput"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="textNoSuggestions"
+                android:singleLine="true"
+                android:importantForAutofill="no" />
+        </com.google.android.material.textfield.TextInputLayout>
 
         <Button
             android:id="@+id/refreshBtn"
             style="?attr/materialButtonOutlinedStyle"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:minWidth="0dp"
-            android:text="\u21BB" />
+            android:layout_marginStart="8dp"
+            android:minWidth="48dp"
+            android:minHeight="48dp"
+            android:text="\u21BB"
+            android:textSize="18sp"
+            android:contentDescription="Refresh models" />
     </LinearLayout>
-
-    <!-- toggles -->
-    <HorizontalScrollView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:scrollbars="none">
-
-        <LinearLayout
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal">
-
-            <com.google.android.material.switchmaterial.SwitchMaterial
-                android:id="@+id/streamSwitch"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="12dp"
-                android:text="Stream" />
-
-            <com.google.android.material.switchmaterial.SwitchMaterial
-                android:id="@+id/thinkSwitch"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="12dp"
-                android:text="Think" />
-
-            <com.google.android.material.switchmaterial.SwitchMaterial
-                android:id="@+id/historySwitch"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="12dp"
-                android:text="History" />
-
-            <com.google.android.material.switchmaterial.SwitchMaterial
-                android:id="@+id/webSwitch"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Web" />
-        </LinearLayout>
-    </HorizontalScrollView>
 
     <!-- transcript -->
     <androidx.recyclerview.widget.RecyclerView
@@ -88,7 +48,7 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:layout_marginTop="4dp"
+        android:layout_marginTop="6dp"
         android:clipToPadding="false"
         android:paddingBottom="4dp" />
 
@@ -121,6 +81,7 @@
             android:id="@+id/sendBtn"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
             android:text="Send" />
 
         <Button
@@ -128,6 +89,7 @@
             style="?attr/materialButtonOutlinedStyle"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
             android:text="Stop" />
     </LinearLayout>
 </LinearLayout>

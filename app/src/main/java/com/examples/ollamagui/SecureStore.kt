@@ -12,12 +12,34 @@ import androidx.security.crypto.MasterKeys
 object SecureStore {
 
     private const val FILE = "ollamagui_secure"
+    private const val DEFAULT_HOST = "https://ollama.com"
 
     const val KEY_API = "api_key"
     const val KEY_HOST = "host"
     const val KEY_MODEL = "model"
+    const val KEY_ENDPOINT = "endpoint"
+    const val KEY_STREAM = "stream"
+    const val KEY_THINK = "think"
+    const val KEY_HISTORY = "history"
+    const val KEY_WEB = "web"
+    const val KEY_TEMP = "temperature"
+    const val KEY_TOP_P = "top_p"
+    const val KEY_NUM_CTX = "num_ctx"
+    const val KEY_NUM_PREDICT = "num_predict"
+    const val KEY_SEED = "seed"
+    const val KEY_KEEP_ALIVE = "keep_alive"
 
-    private fun prefs(ctx: Context): SharedPreferences = try {
+    @Volatile
+    private var cached: SharedPreferences? = null
+
+    private fun prefs(ctx: Context): SharedPreferences {
+        cached?.let { return it }
+        return synchronized(this) {
+            cached ?: createPrefs(ctx.applicationContext).also { cached = it }
+        }
+    }
+
+    private fun createPrefs(ctx: Context): SharedPreferences = try {
         val master = MasterKeys.getOrCreate(MasterKeys.AES256_GCM_SPEC)
         EncryptedSharedPreferences.create(
             FILE,
@@ -35,5 +57,52 @@ object SecureStore {
 
     fun put(ctx: Context, key: String, value: String) {
         prefs(ctx).edit().putString(key, value).apply()
+    }
+
+    fun load(ctx: Context, target: GenParams) {
+        loadFrom(prefs(ctx), target)
+    }
+
+    fun save(ctx: Context, params: GenParams) {
+        saveTo(prefs(ctx), params)
+    }
+
+    internal fun loadFrom(p: SharedPreferences, target: GenParams) {
+        target.apiKey = p.getString(KEY_API, target.apiKey) ?: target.apiKey
+        target.host = (p.getString(KEY_HOST, target.host) ?: target.host)
+            .trim()
+            .ifEmpty { DEFAULT_HOST }
+        target.model = p.getString(KEY_MODEL, target.model) ?: target.model
+        val ep = p.getString(KEY_ENDPOINT, target.endpoint) ?: target.endpoint
+        target.endpoint = if (ep == "/api/generate") "/api/generate" else "/api/chat"
+        target.stream = p.getBoolean(KEY_STREAM, target.stream)
+        target.think = p.getBoolean(KEY_THINK, target.think)
+        target.history = p.getBoolean(KEY_HISTORY, target.history)
+        target.web = p.getBoolean(KEY_WEB, target.web)
+        target.temperature = p.getString(KEY_TEMP, target.temperature) ?: target.temperature
+        target.topP = p.getString(KEY_TOP_P, target.topP) ?: target.topP
+        target.numCtx = p.getString(KEY_NUM_CTX, target.numCtx) ?: target.numCtx
+        target.numPredict = p.getString(KEY_NUM_PREDICT, target.numPredict) ?: target.numPredict
+        target.seed = p.getString(KEY_SEED, target.seed) ?: target.seed
+        target.keepAlive = p.getString(KEY_KEEP_ALIVE, target.keepAlive) ?: target.keepAlive
+    }
+
+    internal fun saveTo(p: SharedPreferences, params: GenParams) {
+        p.edit()
+            .putString(KEY_API, params.apiKey)
+            .putString(KEY_HOST, params.host)
+            .putString(KEY_MODEL, params.model)
+            .putString(KEY_ENDPOINT, params.endpoint)
+            .putBoolean(KEY_STREAM, params.stream)
+            .putBoolean(KEY_THINK, params.think)
+            .putBoolean(KEY_HISTORY, params.history)
+            .putBoolean(KEY_WEB, params.web)
+            .putString(KEY_TEMP, params.temperature)
+            .putString(KEY_TOP_P, params.topP)
+            .putString(KEY_NUM_CTX, params.numCtx)
+            .putString(KEY_NUM_PREDICT, params.numPredict)
+            .putString(KEY_SEED, params.seed)
+            .putString(KEY_KEEP_ALIVE, params.keepAlive)
+            .apply()
     }
 }

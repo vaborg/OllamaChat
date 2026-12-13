@@ -3,8 +3,12 @@
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
     <item
-        android:id="@+id/action_options"
-        android:title="Options\u2026"
+        android:id="@+id/action_parameters"
+        android:title="Parameters\u2026"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_config"
+        android:title="Config\u2026"
         app:showAsAction="never" />
     <item
         android:id="@+id/action_attach"

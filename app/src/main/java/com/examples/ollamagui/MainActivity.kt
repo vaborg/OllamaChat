@@ -5,22 +5,25 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
 import android.os.Bundle
+import android.text.InputType
 import android.util.Base64
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.EditText
+import android.widget.Filter
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.examples.ollamagui.databinding.ActivityMainBinding
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.switchmaterial.SwitchMaterial
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -42,8 +45,8 @@ class MainActivity : AppCompatActivity() {
     private var busy = false
 
     // Suggestions shown when /api/tags returns nothing (typical for the cloud
-    // host). The field stays editable, so edit these or type any current name
-    // from the Ollama cloud models page.
+    // host). The field stays editable, so pick from the dropdown or type any
+    // current name from the Ollama cloud models page.
     private val cloudPresets = listOf(
         "gpt-oss:120b",
         "gpt-oss:20b",
@@ -51,6 +54,7 @@ class MainActivity : AppCompatActivity() {
         "glm-5:cloud",
         "deepseek-v3.1:671b-cloud"
     )
+    private var modelChoices: List<String> = cloudPresets
 
     // ---- activity-result launchers (registered before STARTED) -------------
 
@@ -91,18 +95,11 @@ class MainActivity : AppCompatActivity() {
         binding.chatList.layoutManager = LinearLayoutManager(this)
         binding.chatList.adapter = adapter
 
-        // restore persisted settings
-        params.apiKey = SecureStore.get(this, SecureStore.KEY_API, params.apiKey)
-        params.host = SecureStore.get(this, SecureStore.KEY_HOST, params.host)
-        params.model = SecureStore.get(this, SecureStore.KEY_MODEL, params.model)
-
-        binding.hostEdit.setText(params.host)
-        binding.streamSwitch.isChecked = params.stream
-        binding.thinkSwitch.isChecked = params.think
-        binding.historySwitch.isChecked = params.history
+        // restore all persisted settings
+        SecureStore.load(this, params)
 
         setupModelInput()
-        if (params.model.isNotEmpty()) binding.modelInput.setText(params.model)
+        if (params.model.isNotEmpty()) binding.modelInput.setText(params.model, false)
 
         binding.refreshBtn.setOnClickListener { loadModels() }
         binding.sendBtn.setOnClickListener { send() }
@@ -119,7 +116,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
-            R.id.action_options -> showOptions()
+            R.id.action_parameters -> showParameters()
+            R.id.action_config -> showConfig()
             R.id.action_attach -> pickImage.launch("image/*")
             R.id.action_new -> newChat()
             R.id.action_copy -> copyReply()
@@ -129,18 +127,21 @@ class MainActivity : AppCompatActivity() {
         return true
     }
 
-    // ---- model field -------------------------------------------------------
+    // ---- model dropdown ----------------------------------------------------
 
     private fun setupModelInput() {
-        binding.modelInput.threshold = 1
-        binding.modelInput.setAdapter(
-            ArrayAdapter(this, android.R.layout.simple_list_item_1, cloudPresets)
-        )
-        binding.modelInput.setOnClickListener { binding.modelInput.showDropDown() }
+        modelChoices = cloudPresets
+        binding.modelInput.setAdapter(UnfilteredAdapter(this, modelChoices))
+        binding.modelInput.setOnItemClickListener { _, _, position, _ ->
+            val selected = modelChoices.getOrNull(position).orEmpty()
+            if (selected.isNotEmpty()) {
+                params.model = selected
+                SecureStore.put(this, SecureStore.KEY_MODEL, params.model)
+            }
+        }
     }
 
     private fun loadModels() {
-        params.host = binding.hostEdit.text.toString().trim().ifEmpty { params.host }
         setStatus("Loading models\u2026")
         lifecycleScope.launch {
             val list = try {
@@ -148,10 +149,12 @@ class MainActivity : AppCompatActivity() {
             } catch (e: Exception) {
                 emptyList()
             }
-            val suggestions = if (list.isEmpty()) cloudPresets else list
-            binding.modelInput.setAdapter(
-                ArrayAdapter(this@MainActivity, android.R.layout.simple_list_item_1, suggestions)
-            )
+            modelChoices = if (list.isEmpty()) cloudPresets else list
+            val currentText = binding.modelInput.text?.toString().orEmpty()
+            binding.modelInput.setAdapter(UnfilteredAdapter(this@MainActivity, modelChoices))
+            if (binding.modelInput.text?.toString().orEmpty() != currentText) {
+                binding.modelInput.setText(currentText, false)
+            }
             setStatus(
                 if (list.isEmpty()) "No list from host \u2014 type a model (presets available)"
                 else "${list.size} model(s)"
@@ -168,20 +171,13 @@ class MainActivity : AppCompatActivity() {
             setStatus("Type a message first")
             return
         }
-        val model = binding.modelInput.text.toString().trim()
+        val model = binding.modelInput.text?.toString()?.trim().orEmpty()
         if (model.isEmpty()) {
             setStatus("Enter a model name")
             return
         }
 
-        params.host = binding.hostEdit.text.toString().trim().ifEmpty { params.host }
         params.model = model
-        params.stream = binding.streamSwitch.isChecked
-        params.think = binding.thinkSwitch.isChecked
-        params.history = binding.historySwitch.isChecked
-        params.web = binding.webSwitch.isChecked
-
-        SecureStore.put(this, SecureStore.KEY_HOST, params.host)
         SecureStore.put(this, SecureStore.KEY_MODEL, params.model)
 
         val history = messages.toList()
@@ -206,7 +202,7 @@ class MainActivity : AppCompatActivity() {
 
         streamJob = lifecycleScope.launch {
             try {
-                // Snapshot: the Options dialog may edit `params` while a
+                // Snapshot: Parameters/Config dialogs may edit `params` while a
                 // multi-round web search is still running.
                 client.stream(params.copy(), body).collect { ev ->
                     when (ev) {
@@ -298,21 +294,100 @@ class MainActivity : AppCompatActivity() {
         createDoc.launch("chat.txt")
     }
 
-    // ---- options dialog (API key, endpoint, sampling knobs) ----------------
+    // ---- parameters dialog (switches + sampling knobs) ---------------------
 
-    private fun showOptions() {
+    private fun showParameters() {
         val pad = dp(16)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad, pad, pad)
         }
 
-        val key = EditText(this).apply {
-            setText(params.apiKey)
-            hint = "Bearer key for cloud (ollama.com)"
+        val streamSw = switchRow("Stream", params.stream)
+        val thinkSw = switchRow("Think", params.think)
+        val historySw = switchRow("History", params.history)
+        val webSw = switchRow("Web", params.web)
+        root.addView(streamSw)
+        root.addView(thinkSw)
+        root.addView(historySw)
+        root.addView(webSw)
+
+        root.addView(View(this).apply {
+            setBackgroundColor(0x338B949E)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(1)
+            ).apply {
+                topMargin = dp(8)
+                bottomMargin = dp(4)
+            }
+        })
+
+        val decimalType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        val signedIntType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
+        val uintType = InputType.TYPE_CLASS_NUMBER
+
+        val temp = paramField(params.temperature, decimalType)
+        val topP = paramField(params.topP, decimalType)
+        val ctx = paramField(params.numCtx, uintType)
+        val npred = paramField(params.numPredict, signedIntType)
+        val seed = paramField(params.seed, signedIntType)
+        val keep = paramField(params.keepAlive, InputType.TYPE_CLASS_TEXT)
+
+        root.addView(labeled("temperature", temp))
+        root.addView(labeled("top_p", topP))
+        root.addView(labeled("num_ctx", ctx))
+        root.addView(labeled("num_predict", npred))
+        root.addView(labeled("seed", seed))
+        root.addView(labeled("keep_alive (e.g. 5m)", keep))
+
+        val scroll = ScrollView(this).apply { addView(root) }
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Parameters")
+            .setView(scroll)
+            .setPositiveButton("OK") { _, _ ->
+                params.stream = streamSw.isChecked
+                params.think = thinkSw.isChecked
+                params.history = historySw.isChecked
+                params.web = webSw.isChecked
+                params.temperature = temp.text.toString().trim()
+                params.topP = topP.text.toString().trim()
+                params.numCtx = ctx.text.toString().trim()
+                params.numPredict = npred.text.toString().trim()
+                params.seed = seed.text.toString().trim()
+                params.keepAlive = keep.text.toString().trim()
+                SecureStore.save(this, params)
+                setStatus("Parameters saved")
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    // ---- config dialog (host, API key, endpoint) ---------------------------
+
+    private fun showConfig() {
+        val pad = dp(16)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+        }
+
+        val hostField = EditText(this).apply {
+            setText(params.host)
+            hint = "https://ollama.com"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             isSingleLine = true
         }
-        root.addView(labeled("API key", key))
+        root.addView(labeled("Host", hostField))
+
+        val keyField = EditText(this).apply {
+            setText(params.apiKey)
+            hint = "Bearer key for cloud (ollama.com)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            isSingleLine = true
+        }
+        root.addView(labeled("API key", keyField))
 
         val endpoint = Spinner(this).apply {
             adapter = ArrayAdapter(
@@ -324,40 +399,39 @@ class MainActivity : AppCompatActivity() {
         }
         root.addView(labeled("Endpoint", endpoint))
 
-        val temp = numberField(params.temperature)
-        val topP = numberField(params.topP)
-        val ctx = numberField(params.numCtx)
-        val npred = numberField(params.numPredict)
-        val seed = numberField(params.seed)
-        val keep = numberField(params.keepAlive)
-        root.addView(labeled("temperature", temp))
-        root.addView(labeled("top_p", topP))
-        root.addView(labeled("num_ctx", ctx))
-        root.addView(labeled("num_predict", npred))
-        root.addView(labeled("seed", seed))
-        root.addView(labeled("keep_alive (e.g. 5m)", keep))
-
         val scroll = ScrollView(this).apply { addView(root) }
 
-        AlertDialog.Builder(this)
-            .setTitle("Options")
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Config")
             .setView(scroll)
             .setPositiveButton("OK") { _, _ ->
-                params.apiKey = key.text.toString().trim()
-                SecureStore.put(this, SecureStore.KEY_API, params.apiKey)
+                val oldHost = params.host
+                val oldKey = params.apiKey
+                params.host = hostField.text.toString().trim().ifEmpty { "https://ollama.com" }
+                params.apiKey = keyField.text.toString().trim()
                 params.endpoint =
                     if (endpoint.selectedItemPosition == 1) "/api/generate" else "/api/chat"
-                params.temperature = temp.text.toString()
-                params.topP = topP.text.toString()
-                params.numCtx = ctx.text.toString()
-                params.numPredict = npred.text.toString()
-                params.seed = seed.text.toString()
-                params.keepAlive = keep.text.toString()
-                setStatus("Options saved")
+                SecureStore.save(this, params)
+                if (params.host != oldHost || params.apiKey != oldKey) {
+                    loadModels()
+                } else {
+                    setStatus("Config saved")
+                }
             }
             .setNegativeButton("Cancel", null)
             .show()
     }
+
+    private fun switchRow(label: String, checked: Boolean): SwitchMaterial =
+        SwitchMaterial(this).apply {
+            text = label
+            isChecked = checked
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            minHeight = dp(44)
+        }
 
     private fun labeled(label: String, view: View): View {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -372,9 +446,10 @@ class MainActivity : AppCompatActivity() {
         return box
     }
 
-    private fun numberField(initial: String): EditText =
+    private fun paramField(initial: String, type: Int): EditText =
         EditText(this).apply {
             setText(initial)
+            inputType = type
             isSingleLine = true
         }
 
@@ -396,7 +471,28 @@ class MainActivity : AppCompatActivity() {
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
+    /** Adapter that always exposes the full model list in the dropdown,
+     *  even when a model name is already present in the editable field. */
+    private class UnfilteredAdapter(
+        ctx: Context,
+        private val items: List<String>
+    ) : ArrayAdapter<String>(ctx, android.R.layout.simple_list_item_1, items) {
+        private val noFilter = object : Filter() {
+            override fun performFiltering(constraint: CharSequence?): FilterResults =
+                FilterResults().apply {
+                    values = items
+                    count = items.size
+                }
+
+            override fun publishResults(constraint: CharSequence?, results: FilterResults?) {
+                notifyDataSetChanged()
+            }
+        }
+
+        override fun getFilter(): Filter = noFilter
+    }
+
     companion object {
-        private const val WEB_NEEDS_CHAT = "Web search needs /api/chat (Options)"
+        private const val WEB_NEEDS_CHAT = "Web search needs /api/chat (Config)"
     }
 }
