@@ -63,7 +63,7 @@
 
 ## Главный экран
 
-![Screenshot of App](OC_screen.jpg)
+<img src="OC_screen.jpg" width="30%">
 
 | Элемент | Что делает |
 |---|---|
