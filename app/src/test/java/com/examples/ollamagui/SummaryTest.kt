@@ -23,6 +23,23 @@ class SummaryTest {
     }
 
     @Test
+    fun parse_titleLineDeepInBodyIsNotTheTitle() {
+        val reply = "## Key results\n- a\n- b\n- Title: page header shows name"
+        val p = Summary.parse(reply)
+        assertEquals(Summary.FALLBACK_TITLE, p.title)
+        assertEquals(reply, p.body)
+    }
+
+    @Test
+    fun parse_plainHeadingBoldLabelAndRussianLabel() {
+        val h = Summary.parse("# Fix Login Bug\n\n## Key results\n- x")
+        assertEquals("Fix Login Bug", h.title)
+        assertEquals("## Key results\n- x", h.body)
+        assertEquals("Fix Login Bug", Summary.parse("**Title**: Fix Login Bug\nbody").title)
+        assertEquals("Поиск в сети", Summary.parse("Заголовок: Поиск в сети\nтекст").title)
+    }
+
+    @Test
     fun parse_noTitleLine_usesFallbackAndWholeText() {
         val p = Summary.parse("just text")
         assertEquals(Summary.FALLBACK_TITLE, p.title)
@@ -56,7 +73,11 @@ class SummaryTest {
             "2026-12-16_090000_b.md",
             Summary.newest(listOf("2026-12-01_120000_a.md", "README.txt", "2026-12-16_090000_b.md"))
         )
-        assertNull(Summary.newest(listOf("notes.txt")))
+        assertEquals(
+            "2026-12-16_090000_b.md",
+            Summary.newest(listOf("README.md", "notes.md", "2026-12-16_090000_b.md"))
+        )
+        assertNull(Summary.newest(listOf("notes.txt", "README.md")))
         assertNull(Summary.newest(emptyList()))
     }
 

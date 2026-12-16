@@ -92,14 +92,7 @@ class OllamaClient {
         root.put("stream", params.stream)
         if (params.think) root.put("think", true)
 
-        val options = JSONObject()
-        putDouble(options, "temperature", params.temperature)
-        putDouble(options, "top_p", params.topP)
-        putInt(options, "num_ctx", params.numCtx)
-        putInt(options, "num_predict", params.numPredict)
-        putInt(options, "seed", params.seed)
-        if (options.length() > 0) root.put("options", options)
-        if (params.keepAlive.isNotBlank()) root.put("keep_alive", params.keepAlive.trim())
+        putOptions(root, params)
 
         // A loaded GitHub summary (role "system") is background for every
         // request, so it is sent even with History off.
@@ -256,23 +249,43 @@ class OllamaClient {
         }
     }
 
-    /** One-shot, non-streaming /api/chat call (no thinking, no tools) that
-     *  returns the reply text. Blocking: call from Dispatchers.IO. Stop
-     *  ([cancel]) aborts it with an IOException. */
-    fun complete(params: GenParams, prompt: String): String {
-        cancelled = false
-        val body = JSONObject()
+    /** Sampling options + keep_alive from Parameters; empty fields are left out. */
+    private fun putOptions(root: JSONObject, params: GenParams) {
+        val options = JSONObject()
+        putDouble(options, "temperature", params.temperature)
+        putDouble(options, "top_p", params.topP)
+        putInt(options, "num_ctx", params.numCtx)
+        putInt(options, "num_predict", params.numPredict)
+        putInt(options, "seed", params.seed)
+        if (options.length() > 0) root.put("options", options)
+        if (params.keepAlive.isNotBlank()) root.put("keep_alive", params.keepAlive.trim())
+    }
+
+    /** Body of [complete]: system + user message, the user's options, no
+     *  streaming, thinking or tools. */
+    fun completeBody(params: GenParams, system: String, prompt: String): String {
+        val root = JSONObject()
             .put("model", params.model)
             .put("stream", false)
             .put("think", false)
             .put(
-                "messages", JSONArray().put(
-                    JSONObject().put("role", "user").put("content", prompt)
-                )
+                "messages", JSONArray()
+                    .put(JSONObject().put("role", "system").put("content", system))
+                    .put(JSONObject().put("role", "user").put("content", prompt))
             )
+        putOptions(root, params)
+        return root.toString()
+    }
+
+    /** One-shot, non-streaming /api/chat call that returns the reply text.
+     *  Blocking: call from Dispatchers.IO. Stop ([cancel]) aborts it with an
+     *  IOException. */
+    fun complete(params: GenParams, system: String, prompt: String): String {
+        cancelled = false
+        val body = completeBody(params, system, prompt)
         val req = Request.Builder()
             .url(params.host.trimEnd('/') + "/api/chat")
-            .post(body.toString().toRequestBody("application/json".toMediaType()))
+            .post(body.toRequestBody("application/json".toMediaType()))
             .auth(params.apiKey)
             .build()
         try {

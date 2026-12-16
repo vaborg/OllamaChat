@@ -38,8 +38,11 @@ object Summary {
         return blocks.joinToString("\n\n")
     }
 
-    fun prompt(transcript: String): String = """
-        |Summarize the conversation below for a project log, so the work can continue later.
+    /** System message for the summarizing call. Kept apart from the
+     *  transcript so an over-long chat cannot push the format rules out of
+     *  the context window. */
+    val INSTRUCTIONS: String = """
+        |Summarize the conversation the user sends for a project log, so the work can continue later.
         |Write in the same language as the conversation.
         |
         |Answer in exactly this format:
@@ -53,23 +56,35 @@ object Summary {
         |
         |Keep concrete details (names, numbers, commands, links). Do not invent anything.
         |If the conversation contains an earlier summary, merge what is still true into the new one.
-        |
-        |Conversation:
-        |
-        |""".trimMargin() + transcript   // appended after trimMargin: "|" lines (tables) stay intact
+    """.trimMargin()
 
-    /** Split the model's reply into title and Markdown body. Accepts
-     *  "TITLE: …", "**TITLE:** …" or "# Title: …"; without one, the whole
-     *  reply is the body and the title is FALLBACK_TITLE. */
+    /** User message: the transcript, then a reminder of the format (it sits
+     *  last, so it survives even if the start of a long chat is truncated). */
+    fun prompt(transcript: String): String =
+        "Conversation:\n\n" + transcript +
+                "\n\n---\nNow write the summary. Line 1 must be: TITLE: <exactly three words>"
+
+    // "title:", "**Title**:", "Заголовок:" … after leading "#"/"*" are stripped
+    private val TITLE_LABEL = Regex("""^(title|заголовок|название)\s*\**\s*:""", RegexOption.IGNORE_CASE)
+    private const val TITLE_SEARCH_LINES = 3
+
+    /** Split the model's reply into title and Markdown body. The title is a
+     *  "TITLE: …" style line among the first few non-blank lines, else a
+     *  leading "# Heading"; otherwise the whole reply is the body and the
+     *  title is FALLBACK_TITLE. Lines further down are never taken as the
+     *  title, so the body is not cut short. */
     fun parse(reply: String): Parsed {
         val lines = reply.trim().lines()
-        for ((i, line) in lines.withIndex()) {
+        val head = lines.withIndex().filter { it.value.isNotBlank() }.take(TITLE_SEARCH_LINES)
+        fun rest(i: Int) = lines.drop(i + 1).joinToString("\n").trim()
+        for ((i, line) in head) {
             val stripped = line.trim().trimStart('#', '*', ' ')
-            if (stripped.lowercase(Locale.ROOT).startsWith("title:")) {
-                val title = cleanTitle(stripped.substring("title:".length))
-                val body = lines.drop(i + 1).joinToString("\n").trim()
-                return Parsed(title, body)
-            }
+            val m = TITLE_LABEL.find(stripped) ?: continue
+            return Parsed(cleanTitle(stripped.substring(m.range.last + 1)), rest(i))
+        }
+        val first = head.firstOrNull()
+        if (first != null && first.value.trim().startsWith("# ")) {
+            return Parsed(cleanTitle(first.value.trim().removePrefix("# ")), rest(first.index))
         }
         return Parsed(FALLBACK_TITLE, reply.trim())
     }
@@ -96,9 +111,12 @@ object Summary {
     fun fileContent(title: String, model: String, now: LocalDateTime, body: String): String =
         "# $title\n\n_${META_TIME.format(now)} · model ${model}_\n\n${body.trim()}\n"
 
-    /** Newest summary = greatest .md name (names start with the timestamp). */
+    private val SUMMARY_NAME = Regex("""^\d{4}-\d{2}-\d{2}_\d{6}_.*\.md$""")
+
+    /** Newest summary = greatest timestamped name; other files (README.md,
+     *  notes) are ignored, or they would sort after the dates. */
     fun newest(names: List<String>): String? =
-        names.filter { it.endsWith(".md", ignoreCase = true) }.maxOrNull()
+        names.filter { SUMMARY_NAME.matches(it) }.maxOrNull()
 
     fun titleOf(markdown: String): String =
         markdown.lines().firstOrNull { it.startsWith("# ") }?.removePrefix("# ")?.trim()

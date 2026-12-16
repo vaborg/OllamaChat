@@ -68,6 +68,21 @@ class OllamaClientTest {
     }
 
     @Test
+    fun completeBody_systemThenUserAndUserOptions() {
+        val p = params.copy(numCtx = "32768", keepAlive = "5m", think = true)
+        val o = JSONObject(OllamaClient().completeBody(p, "rules", "transcript"))
+        val msgs = o.getJSONArray("messages")
+        assertEquals("system", msgs.getJSONObject(0).getString("role"))
+        assertEquals("rules", msgs.getJSONObject(0).getString("content"))
+        assertEquals("transcript", msgs.getJSONObject(1).getString("content"))
+        assertEquals(32768, o.getJSONObject("options").getInt("num_ctx"))
+        assertEquals("5m", o.getString("keep_alive"))
+        assertFalse(o.getBoolean("stream"))
+        assertFalse(o.getBoolean("think"))
+        assertFalse(o.has("tools"))
+    }
+
+    @Test
     fun historyOff_sendsOnlyCurrentTurn() {
         val history = listOf(ChatMessage("user", content = "old", images = listOf("AAA")))
         val body = OllamaClient().buildBody(params.copy(history = false), history, "new", emptyList())

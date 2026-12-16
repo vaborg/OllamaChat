@@ -127,10 +127,15 @@ class ChatViewModel : ViewModel() {
         setBusy(true)
         setStatus("Summarizing…")
         scope.launch {
+            var summarizing = true   // only this phase can be stopped with Stop
             try {
                 val reply = withContext(Dispatchers.IO) {
-                    client.complete(params.copy(model = model, stream = false, think = false), prompt)
+                    client.complete(
+                        params.copy(model = model, stream = false, think = false),
+                        Summary.INSTRUCTIONS, prompt
+                    )
                 }
+                summarizing = false
                 val parsed = Summary.parse(reply)
                 if (parsed.body.isBlank()) throw IOException("The model returned an empty summary")
                 val now = LocalDateTime.now()
@@ -150,7 +155,7 @@ class ChatViewModel : ViewModel() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                setStatus(failText(e))
+                setStatus(failText(e, stoppable = summarizing))
             } finally {
                 setBusy(false)
             }
@@ -189,9 +194,11 @@ class ChatViewModel : ViewModel() {
         }
     }
 
-    private fun failText(e: Exception): String =
+    /** [stoppable]: the failure came from the Ollama call, which Stop can
+     *  abort. Elsewhere a Stop pressed earlier must not mask a real error. */
+    private fun failText(e: Exception, stoppable: Boolean = false): String =
         if (e is GitHubException) e.message ?: "GitHub error"
-        else if (e is IOException && client.isCancelled) "Stopped"
+        else if (stoppable && e is IOException && client.isCancelled) "Stopped"
         else "Error: ${e.message ?: e.toString()}"
 
     /** Redraw at most every REFRESH_MS while tokens stream in: rebinding (and
