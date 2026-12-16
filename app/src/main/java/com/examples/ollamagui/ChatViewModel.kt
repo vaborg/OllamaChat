@@ -29,13 +29,14 @@ class ChatViewModel : ViewModel() {
 
     private val ollama = OllamaClient()
     private val gemini = GeminiClient()
+    private val claude = ClaudeClient()
     val github = GitHubClient()
 
     /** The chat service for [p]. */
     fun providerFor(p: Provider): ChatProvider = when (p) {
         Provider.OLLAMA -> ollama
         Provider.GEMINI -> gemini
-        Provider.CLAUDE -> ollama   // replaced when the Claude client is added
+        Provider.CLAUDE -> claude
     }
 
     /** Stop button: whichever provider is running. */

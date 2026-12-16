@@ -26,6 +26,16 @@ android {
 
     kotlinOptions {
         jvmTarget = '17'
+        // The Anthropic SDK may be built with a newer Kotlin than this plugin.
+        freeCompilerArgs += ['-Xskip-metadata-version-check']
+    }
+
+    packaging {
+        resources {
+            // Jackson (pulled in by the Anthropic SDK) ships duplicate metadata files.
+            excludes += ['META-INF/versions/9/module-info.class', 'META-INF/LICENSE*',
+                         'META-INF/NOTICE*', 'META-INF/DEPENDENCIES']
+        }
     }
 
     buildTypes {
@@ -47,6 +57,7 @@ dependencies {
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1'
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation 'androidx.security:security-crypto:1.0.0'   // EncryptedSharedPreferences for the API key
+    implementation 'com.anthropic:anthropic-java:3.23.0'      // Claude provider
     // org.json (JSONObject/JSONArray) ships with the Android platform — no dep.
 
     // JVM unit tests: Android's org.json is only a stub there, so tests use the real one.
