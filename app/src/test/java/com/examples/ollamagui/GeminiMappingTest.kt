@@ -81,6 +81,37 @@ class GeminiMappingTest {
     }
 
     @Test
+    fun parseChunk_maxTokensFlaggedOtherReasonsAreErrors() {
+        val st = GeminiState()
+        val ev = GeminiMapping.parseChunk(
+            """{"candidates":[{"content":{"parts":[{"text":"x"}]},"finishReason":"MAX_TOKENS"}]}""", st
+        )
+        assertEquals(listOf<Ev>(Ev.Content("x")), ev)
+        assertTrue(st.maxTokens)
+        assertTrue(
+            GeminiMapping.parseChunk("""{"candidates":[{"finishReason":"OTHER"}]}""", GeminiState())
+                .single() is Ev.Err
+        )
+        assertTrue(
+            GeminiMapping.parseChunk("""{"candidates":[{"finishReason":"STOP"}]}""", GeminiState()).isEmpty()
+        )
+    }
+
+    @Test
+    fun requestBody_nanTemperatureIgnored() {
+        val o = JSONObject(
+            GeminiMapping.requestBody(GenParams(temperature = "NaN", topP = "Infinity"), emptyList(), "x", emptyList())
+        )
+        assertFalse(o.has("generationConfig"))
+    }
+
+    @Test
+    fun completeBody_ignoresNumPredict() {
+        val o = JSONObject(GeminiMapping.completeBody(GenParams(numPredict = "50"), "rules", "chat"))
+        assertFalse(o.optJSONObject("generationConfig")?.has("maxOutputTokens") ?: false)
+    }
+
+    @Test
     fun parseModels_onlyGenerateContentStripped() {
         val (names, next) = GeminiMapping.parseModels(
             """{"models":[{"name":"models/gemini-3.8-flash","supportedGenerationMethods":["generateContent"]},

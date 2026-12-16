@@ -7,7 +7,7 @@ import java.util.Locale
 object ImagePrep {
 
     val ACCEPTED: Set<String> = setOf("image/jpeg", "image/png", "image/gif", "image/webp")
-    const val MAX_BYTES = 3_500_000
+    const val MAX_BYTES = 1_500_000   // history resends images; Gemini caps a request near 20 MB
     const val MAX_SIDE = 1568
 
     fun needsConversion(mime: String, sizeBytes: Int): Boolean =

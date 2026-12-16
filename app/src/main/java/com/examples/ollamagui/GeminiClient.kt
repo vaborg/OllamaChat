@@ -55,13 +55,13 @@ class GeminiClient(private val http: OkHttpClient = defaultHttp()) : ChatProvide
         images: List<ImageData>
     ): Flow<Ev> = flow {
         cancelled = false
-        val body = GeminiMapping.requestBody(params, history, userText, images)
-        val method = if (params.stream) "streamGenerateContent" else "generateContent"
-        val req = request(modelUrl(params.model, method, sse = params.stream), params.geminiKey)
-            .post(body.toRequestBody(JSON))
-            .build()
         val st = GeminiState()
         try {
+            val body = GeminiMapping.requestBody(params, history, userText, images)
+            val method = if (params.stream) "streamGenerateContent" else "generateContent"
+            val req = request(modelUrl(params.model, method, sse = params.stream), params.geminiKey)
+                .post(body.toRequestBody(JSON))
+                .build()
             val call = startCall(req)
             call.execute().use { resp ->
                 val rb = resp.body
@@ -86,7 +86,7 @@ class GeminiClient(private val http: OkHttpClient = defaultHttp()) : ChatProvide
                     handle(rb.string())
                 }
                 if (st.thinkOpen) emit(Ev.ThinkEnd)
-                if (!failed) emit(Ev.Done("Done"))
+                if (!failed) emit(Ev.Done(if (st.maxTokens) "Done (max tokens reached)" else "Done"))
             }
         } catch (e: CancellationException) {
             throw e

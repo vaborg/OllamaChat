@@ -41,6 +41,7 @@ class ChatViewModel : ViewModel() {
 
     /** Stop button: whichever provider is running. */
     fun cancelAll() {
+        stopRequested = true   // also covers the image-conversion step before any request
         Provider.values().map { providerFor(it) }.toSet().forEach { it.cancel() }
     }
 
@@ -67,6 +68,8 @@ class ChatViewModel : ViewModel() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var refreshJob: Job? = null
+    @Volatile
+    private var stopRequested = false
 
     fun setStatus(s: String) {
         status = s
@@ -90,6 +93,7 @@ class ChatViewModel : ViewModel() {
         idx: Int
     ) {
         setBusy(true)
+        stopRequested = false
         val provider = providerFor(params.activeProvider)
         scope.launch {
             try {
@@ -101,6 +105,10 @@ class ChatViewModel : ViewModel() {
                         all.map { m -> m.images.map { ImageConvert.toSafe(it) } }
                     }
                     all.forEachIndexed { i, m -> m.images = converted[i] }
+                    if (stopRequested) {
+                        setStatus("Stopped")
+                        return@launch
+                    }
                 }
                 provider.stream(params, history, user.content, user.images).collect { ev ->
                     when (ev) {

@@ -68,18 +68,17 @@ class ClaudeClient : ChatProvider {
         images: List<ImageData>
     ): Flow<Ev> = flow {
         cancelled = false
-        val model = params.model.trim()
-        val b = baseParams(model, ClaudeMapping.maxTokens(params.numPredict), params.think)
-        ClaudeMapping.systemText(history)?.let { b.system(it) }
-        if (params.web) b.addTool(BetaWebSearchTool20260318.builder().build())
-        for (t in ClaudeMapping.turns(history, userText, images, params.history)) {
-            if (t.role == "user") b.addUserMessageOfContentBlockParams(blocks(t))
-            else b.addAssistantMessage(t.text)
-        }
-
         val st = ClaudeStreamState()
         var resumes = 0
         try {
+            val model = params.model.trim()
+            val b = baseParams(model, ClaudeMapping.maxTokens(params.numPredict), params.think)
+            ClaudeMapping.systemText(history)?.let { b.system(it) }
+            if (params.web) b.addTool(BetaWebSearchTool20260318.builder().build())
+            for (t in ClaudeMapping.turns(history, userText, images, params.history)) {
+                if (t.role == "user") b.addUserMessageOfContentBlockParams(blocks(t))
+                else b.addAssistantMessage(t.text)
+            }
             while (true) {
                 if (cancelled) throw IOException("Canceled")
                 val acc = BetaMessageAccumulator.create()
@@ -89,7 +88,7 @@ class ClaudeClient : ChatProvider {
                 active = resp
                 if (cancelled) resp.close()
                 resp.use {
-                    for (ev in it) {
+                    for (ev in it.stream().iterator()) {
                         acc.accumulate(ev)
                         for (e in events(ev, st)) emit(e)
                         ev.messageDelta().orElse(null)?.let { md ->
@@ -132,8 +131,21 @@ class ClaudeClient : ChatProvider {
         val b = baseParams(model, ClaudeMapping.SUMMARY_MAX_TOKENS, think = false)
         if (system.isNotBlank()) b.system(system)
         b.addUserMessage(prompt)
-        val msg = client(params.claudeKey).beta().messages().create(b.build())
+        // Streamed (not create()) so Stop can close it mid-reply.
+        val acc = BetaMessageAccumulator.create()
+        try {
+            val resp = client(params.claudeKey).beta().messages().createStreaming(b.build())
+            active = resp
+            if (cancelled) resp.close()
+            resp.use { r -> r.stream().forEach { acc.accumulate(it) } }
+        } catch (e: Exception) {
+            if (cancelled) throw IOException("Canceled")
+            throw e
+        } finally {
+            active = null
+        }
         if (cancelled) throw IOException("Canceled")
+        val msg = acc.message()
         if (msg.stopReason().orElse(null) == BetaStopReason.REFUSAL) {
             throw IOException(
                 ClaudeMapping.refusalText(msg.stopDetails().orElse(null)?.category()?.orElse(null)?.toString())

@@ -6,6 +6,7 @@ import org.json.JSONObject
 /** Per-stream parse state: thinking open, searches/sources already shown. */
 class GeminiState {
     var thinkOpen = false
+    var maxTokens = false          // reply cut at maxOutputTokens
     val queries: MutableSet<String> = HashSet()
     val sources: MutableSet<String> = HashSet()
 }
@@ -13,7 +14,8 @@ class GeminiState {
 /** Pure request/response mapping for the Gemini REST API (JVM-tested). */
 object GeminiMapping {
 
-    private val STOP_REASONS = setOf("SAFETY", "RECITATION", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII")
+    /** Finish reasons that are a normal end; any other one is reported as an error. */
+    private val OK_REASONS = setOf("", "STOP", "MAX_TOKENS", "FINISH_REASON_UNSPECIFIED")
 
     /** streamGenerateContent / generateContent body for a chat turn. */
     fun requestBody(
@@ -65,7 +67,8 @@ object GeminiMapping {
                 JSONObject().put("role", "user").put("parts", parts(prompt, emptyList()))
             )
         )
-        generationConfig(params, think = false)?.let { root.put("generationConfig", it) }
+        // Summaries need the whole reply: no num_predict cap (thinking counts toward it).
+        generationConfig(params.copy(numPredict = ""), think = false)?.let { root.put("generationConfig", it) }
         return root.toString()
     }
 
@@ -118,7 +121,8 @@ object GeminiMapping {
         }
 
         val reason = cand.optString("finishReason", "")
-        if (reason in STOP_REASONS) out.add(Ev.Err("Gemini stopped the reply: $reason"))
+        if (reason == "MAX_TOKENS") st.maxTokens = true
+        if (reason !in OK_REASONS) out.add(Ev.Err("Gemini stopped the reply: $reason"))
         return out
     }
 
@@ -176,8 +180,9 @@ object GeminiMapping {
 
     private fun generationConfig(params: GenParams, think: Boolean): JSONObject? {
         val gc = JSONObject()
-        params.temperature.trim().replace(',', '.').toDoubleOrNull()?.let { gc.put("temperature", it) }
-        params.topP.trim().replace(',', '.').toDoubleOrNull()?.let { gc.put("topP", it) }
+        fun num(s: String) = s.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }
+        num(params.temperature)?.let { gc.put("temperature", it) }
+        num(params.topP)?.let { gc.put("topP", it) }
         params.numPredict.trim().toLongOrNull()?.takeIf { it > 0 }?.let { gc.put("maxOutputTokens", it) }
         params.seed.trim().toLongOrNull()?.let { gc.put("seed", it) }
         if (think) gc.put("thinkingConfig", JSONObject().put("includeThoughts", true))
