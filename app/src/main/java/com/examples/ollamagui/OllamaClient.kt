@@ -85,7 +85,7 @@ class OllamaClient {
         params: GenParams,
         history: List<ChatMessage>,
         userText: String,
-        imagesB64: List<String>
+        images: List<ImageData>
     ): String {
         val root = JSONObject()
         root.put("model", params.model)
@@ -112,14 +112,14 @@ class OllamaClient {
                     val o = JSONObject()
                         .put("role", m.role)
                         .put("content", m.content)
-                    if (m.images.isNotEmpty()) o.put("images", JSONArray(m.images))
+                    if (m.images.isNotEmpty()) o.put("images", JSONArray(m.images.map { it.base64 }))
                     messages.put(o)
                 }
             }
             val user = JSONObject()
                 .put("role", "user")
                 .put("content", userText)
-            if (imagesB64.isNotEmpty()) user.put("images", JSONArray(imagesB64))
+            if (images.isNotEmpty()) user.put("images", JSONArray(images.map { it.base64 }))
             messages.put(user)
             root.put("messages", messages)
             if (params.web) root.put("tools", WebTools.toolsJson())
@@ -128,7 +128,7 @@ class OllamaClient {
                 root.put("system", system.joinToString("\n\n") { it.content })
             }
             root.put("prompt", userText)
-            if (imagesB64.isNotEmpty()) root.put("images", JSONArray(imagesB64))
+            if (images.isNotEmpty()) root.put("images", JSONArray(images.map { it.base64 }))
         }
         return root.toString()
     }

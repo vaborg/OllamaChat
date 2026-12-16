@@ -69,7 +69,8 @@ class MainActivity : AppCompatActivity(), ChatUi {
             try {
                 val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
                     ?: return@registerForActivityResult
-                pendingImages.add(Base64.encodeToString(bytes, Base64.NO_WRAP))
+                val mime = contentResolver.getType(uri) ?: "image/jpeg"
+                pendingImages.add(ImageData(mime, Base64.encodeToString(bytes, Base64.NO_WRAP)))
                 setStatus("${pendingImages.size} image(s) attached")
             } catch (e: Exception) {
                 setStatus("Attach failed: ${e.message}")

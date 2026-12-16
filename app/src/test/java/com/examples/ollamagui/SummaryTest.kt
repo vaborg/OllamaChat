@@ -86,7 +86,7 @@ class SummaryTest {
         val t = Summary.transcript(
             listOf(
                 ChatMessage("system", content = "# Old\nfacts"),
-                ChatMessage("user", content = "look", images = listOf("AAA")),
+                ChatMessage("user", content = "look", images = listOf(ImageData("image/png", "AAA"))),
                 ChatMessage("assistant", content = "a cat", thinking = "hmm", error = "[Error] x")
             )
         )

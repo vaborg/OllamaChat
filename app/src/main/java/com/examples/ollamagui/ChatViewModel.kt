@@ -30,7 +30,7 @@ class ChatViewModel : ViewModel() {
     val client = OllamaClient()
     val github = GitHubClient()
     val messages = ArrayList<ChatMessage>()
-    val pendingImages = ArrayList<String>()
+    val pendingImages = ArrayList<ImageData>()
     var pendingSaveText = ""
 
     var modelChoices: List<String> = emptyList()

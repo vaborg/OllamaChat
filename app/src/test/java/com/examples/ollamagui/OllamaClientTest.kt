@@ -14,7 +14,7 @@ class OllamaClientTest {
     @Test
     fun history_resendsImagesOfEarlierTurns() {
         val history = listOf(
-            ChatMessage("user", content = "what is this?", images = listOf("AAA")),
+            ChatMessage("user", content = "what is this?", images = listOf(ImageData("image/png", "AAA"))),
             ChatMessage("assistant", content = "a cat")
         )
         val msgs = messagesOf(OllamaClient().buildBody(params, history, "and now?", emptyList()))
@@ -84,7 +84,7 @@ class OllamaClientTest {
 
     @Test
     fun historyOff_sendsOnlyCurrentTurn() {
-        val history = listOf(ChatMessage("user", content = "old", images = listOf("AAA")))
+        val history = listOf(ChatMessage("user", content = "old", images = listOf(ImageData("image/png", "AAA"))))
         val body = OllamaClient().buildBody(params.copy(history = false), history, "new", emptyList())
         val msgs = messagesOf(body)
         assertEquals(1, msgs.length())

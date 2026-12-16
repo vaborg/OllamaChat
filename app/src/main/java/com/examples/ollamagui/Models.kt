@@ -7,10 +7,13 @@ data class ChatMessage(
     var thinking: String = "",
     var activity: String = "",       // web-tool lines ("🔎 searching: …"); never sent to the model
     var error: String = "",          // "[Error] …" lines; shown, never sent to the model
-    val images: List<String> = emptyList(),   // base64 images (user turns); resent with history
+    var images: List<ImageData> = emptyList(),   // user turns; resent with history
     var expanded: Boolean = false,   // is the thinking block open?
     var streaming: Boolean = false
 )
+
+/** An attached image: MIME type (Claude and Gemini need it) + base64 bytes. */
+data class ImageData(val mime: String, val base64: String)
 
 /** GitHub summary settings (⋮ → GitHub…). `repo` is "owner/name" or just
  *  "name" (owner = login); `model` empty means the current chat model. */
