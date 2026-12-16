@@ -29,6 +29,9 @@ object SecureStore {
     const val KEY_NUM_PREDICT = "num_predict"
     const val KEY_SEED = "seed"
     const val KEY_KEEP_ALIVE = "keep_alive"
+    const val KEY_PROVIDER = "provider"
+    const val KEY_GEMINI = "gemini_key"
+    const val KEY_CLAUDE = "claude_key"
     const val KEY_GH_LOGIN = "gh_login"
     const val KEY_GH_TOKEN = "gh_token"
     const val KEY_GH_REPO = "gh_repo"
@@ -80,11 +83,17 @@ object SecureStore {
         prefs(ctx).edit().putString(key, value).apply()
     }
 
+    private val SECRET_KEYS = listOf(KEY_API, KEY_GEMINI, KEY_CLAUDE)
+
     fun load(ctx: Context, target: GenParams) {
         val p = prefs(ctx)
         loadFrom(p, target)
-        // Plain fallback: never leave the key on disk (an older version may have written it).
-        if (!encrypted && p.contains(KEY_API)) p.edit().remove(KEY_API).apply()
+        // Plain fallback: never leave a key on disk (an older version may have written it).
+        if (!encrypted && SECRET_KEYS.any { p.contains(it) }) {
+            val e = p.edit()
+            SECRET_KEYS.forEach { e.remove(it) }
+            e.apply()
+        }
     }
 
     fun save(ctx: Context, params: GenParams) {
@@ -92,41 +101,68 @@ object SecureStore {
         saveTo(p, params, includeKey = encrypted)
     }
 
-    fun loadGitHub(ctx: Context): GitHubConfig {
+    /** Remember [model] as [p]'s chosen model. */
+    fun saveModel(ctx: Context, p: Provider, model: String) {
+        prefs(ctx).edit().putString(modelKey(p), model).apply()
+    }
+
+    fun modelFor(ctx: Context, p: Provider): String = modelFor(prefs(ctx), p)
+
+    private fun modelKey(p: Provider) = "model_" + p.id
+    private fun ghModelKey(p: Provider) = "gh_model_" + p.id
+
+    /** [p]'s saved model; for Ollama, falls back to the pre-provider "model" key. */
+    internal fun modelFor(p: SharedPreferences, provider: Provider): String =
+        p.getString(modelKey(provider), null)
+            ?: (if (provider == Provider.OLLAMA) p.getString(KEY_MODEL, null) else null)
+            ?: ""
+
+    fun loadGitHub(ctx: Context, provider: Provider): GitHubConfig {
         val p = prefs(ctx)
         val cfg = GitHubConfig()
-        loadGitHubFrom(p, cfg)
+        loadGitHubFrom(p, cfg, provider)
         if (!encrypted && p.contains(KEY_GH_TOKEN)) p.edit().remove(KEY_GH_TOKEN).apply()
         return cfg
     }
 
-    fun saveGitHub(ctx: Context, cfg: GitHubConfig) {
+    fun saveGitHub(ctx: Context, provider: Provider, cfg: GitHubConfig) {
         val p = prefs(ctx)
-        saveGitHubTo(p, cfg, includeToken = encrypted)
+        saveGitHubTo(p, cfg, provider, includeToken = encrypted)
     }
 
-    internal fun loadGitHubFrom(p: SharedPreferences, cfg: GitHubConfig) {
+    /** Login/token/repo are shared; the summary model is per provider. */
+    internal fun loadGitHubFrom(p: SharedPreferences, cfg: GitHubConfig, provider: Provider) {
         cfg.login = p.getString(KEY_GH_LOGIN, cfg.login) ?: cfg.login
         cfg.token = p.getString(KEY_GH_TOKEN, cfg.token) ?: cfg.token
         cfg.repo = p.getString(KEY_GH_REPO, cfg.repo) ?: cfg.repo
-        cfg.model = p.getString(KEY_GH_MODEL, cfg.model) ?: cfg.model
+        cfg.model = p.getString(ghModelKey(provider), null)
+            ?: (if (provider == Provider.OLLAMA) p.getString(KEY_GH_MODEL, null) else null)
+            ?: cfg.model
     }
 
-    internal fun saveGitHubTo(p: SharedPreferences, cfg: GitHubConfig, includeToken: Boolean = true) {
+    internal fun saveGitHubTo(
+        p: SharedPreferences,
+        cfg: GitHubConfig,
+        provider: Provider,
+        includeToken: Boolean = true
+    ) {
         val e = p.edit()
         if (includeToken) e.putString(KEY_GH_TOKEN, cfg.token) else e.remove(KEY_GH_TOKEN)
         e.putString(KEY_GH_LOGIN, cfg.login)
             .putString(KEY_GH_REPO, cfg.repo)
-            .putString(KEY_GH_MODEL, cfg.model)
+            .putString(ghModelKey(provider), cfg.model)
             .apply()
     }
 
     internal fun loadFrom(p: SharedPreferences, target: GenParams) {
         target.apiKey = p.getString(KEY_API, target.apiKey) ?: target.apiKey
+        target.geminiKey = p.getString(KEY_GEMINI, target.geminiKey) ?: target.geminiKey
+        target.claudeKey = p.getString(KEY_CLAUDE, target.claudeKey) ?: target.claudeKey
+        target.provider = Provider.of(p.getString(KEY_PROVIDER, target.provider) ?: target.provider).id
         target.host = (p.getString(KEY_HOST, target.host) ?: target.host)
             .trim()
             .ifEmpty { DEFAULT_HOST }
-        target.model = p.getString(KEY_MODEL, target.model) ?: target.model
+        target.model = modelFor(p, target.activeProvider)
         val ep = p.getString(KEY_ENDPOINT, target.endpoint) ?: target.endpoint
         target.endpoint = if (ep == "/api/generate") "/api/generate" else "/api/chat"
         target.stream = p.getBoolean(KEY_STREAM, target.stream)
@@ -143,10 +179,17 @@ object SecureStore {
 
     internal fun saveTo(p: SharedPreferences, params: GenParams, includeKey: Boolean = true) {
         val e = p.edit()
-        if (includeKey) e.putString(KEY_API, params.apiKey) else e.remove(KEY_API)
+        if (includeKey) {
+            e.putString(KEY_API, params.apiKey)
+                .putString(KEY_GEMINI, params.geminiKey)
+                .putString(KEY_CLAUDE, params.claudeKey)
+        } else {
+            SECRET_KEYS.forEach { e.remove(it) }
+        }
         e
+            .putString(KEY_PROVIDER, params.provider)
             .putString(KEY_HOST, params.host)
-            .putString(KEY_MODEL, params.model)
+            .putString(modelKey(params.activeProvider), params.model)
             .putString(KEY_ENDPOINT, params.endpoint)
             .putBoolean(KEY_STREAM, params.stream)
             .putBoolean(KEY_THINK, params.think)

@@ -190,7 +190,7 @@ class MainActivity : AppCompatActivity(), ChatUi {
             val selected = modelChoices.getOrNull(position).orEmpty()
             if (selected.isNotEmpty()) {
                 params.model = selected
-                SecureStore.put(this, SecureStore.KEY_MODEL, params.model)
+                SecureStore.saveModel(this, params.activeProvider, params.model)
             }
         }
     }
@@ -233,7 +233,7 @@ class MainActivity : AppCompatActivity(), ChatUi {
         }
 
         params.model = model
-        SecureStore.put(this, SecureStore.KEY_MODEL, params.model)
+        SecureStore.saveModel(this, params.activeProvider, params.model)
 
         val history = messages.toList()
         val images = pendingImages.toList()
@@ -444,7 +444,7 @@ class MainActivity : AppCompatActivity(), ChatUi {
     // ---- GitHub summaries ----------------------------------------------------
 
     private fun sendSummary() {
-        val gh = SecureStore.loadGitHub(this)
+        val gh = SecureStore.loadGitHub(this, params.activeProvider)
         val model = binding.modelInput.text?.toString()?.trim().orEmpty()
         if (gh.model.isBlank() && model.isEmpty()) {
             setStatus("Enter a model name")
@@ -454,7 +454,7 @@ class MainActivity : AppCompatActivity(), ChatUi {
     }
 
     private fun loadSummary() {
-        val gh = SecureStore.loadGitHub(this)
+        val gh = SecureStore.loadGitHub(this, params.activeProvider)
         if (messages.isEmpty()) {
             vm.loadSummary(gh)
             return
@@ -468,7 +468,7 @@ class MainActivity : AppCompatActivity(), ChatUi {
     }
 
     private fun showGitHub() {
-        val gh = SecureStore.loadGitHub(this)
+        val gh = SecureStore.loadGitHub(this, params.activeProvider)
         val pad = dp(16)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -551,6 +551,7 @@ class MainActivity : AppCompatActivity(), ChatUi {
             .setPositiveButton("OK") { _, _ ->
                 SecureStore.saveGitHub(
                     this,
+                    params.activeProvider,
                     GitHubConfig(
                         login = loginField.text.toString().trim(),
                         token = tokenField.text.toString().trim(),

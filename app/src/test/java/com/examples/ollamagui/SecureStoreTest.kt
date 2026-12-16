@@ -70,13 +70,64 @@ class SecureStoreTest {
     fun github_roundTripAndTokenOmitted() {
         val p = FakeSharedPreferences()
         val c = GitHubConfig("me", "tok", "me/notes", "gpt-oss:20b")
-        SecureStore.saveGitHubTo(p, c)
+        SecureStore.saveGitHubTo(p, c, Provider.OLLAMA)
         val d = GitHubConfig()
-        SecureStore.loadGitHubFrom(p, d)
+        SecureStore.loadGitHubFrom(p, d, Provider.OLLAMA)
         assertEquals(c, d)
 
-        SecureStore.saveGitHubTo(p, c, includeToken = false)
+        SecureStore.saveGitHubTo(p, c, Provider.OLLAMA, includeToken = false)
         assertFalse(p.contains(SecureStore.KEY_GH_TOKEN))
+    }
+
+    @Test
+    fun legacySettings_loadAsOllamaWithSameModel() {
+        val p = FakeSharedPreferences()
+        p.edit()
+            .putString(SecureStore.KEY_MODEL, "gpt-oss:120b")
+            .putString(SecureStore.KEY_GH_MODEL, "gpt-oss:20b")
+            .apply()
+        val g = GenParams()
+        SecureStore.loadFrom(p, g)
+        assertEquals("ollama", g.provider)
+        assertEquals("gpt-oss:120b", g.model)
+        val gh = GitHubConfig()
+        SecureStore.loadGitHubFrom(p, gh, Provider.OLLAMA)
+        assertEquals("gpt-oss:20b", gh.model)
+    }
+
+    @Test
+    fun providers_keepOwnKeysAndModels() {
+        val p = FakeSharedPreferences()
+        SecureStore.saveTo(
+            p,
+            GenParams(
+                provider = "claude", model = "claude-opus-5-5",
+                apiKey = "o", geminiKey = "g", claudeKey = "c"
+            )
+        )
+        val g = GenParams()
+        SecureStore.loadFrom(p, g)
+        assertEquals("claude-opus-5-5", g.model)
+        assertEquals("c", g.activeKey)
+        assertEquals("g", g.geminiKey)
+        assertEquals("", SecureStore.modelFor(p, Provider.GEMINI))
+    }
+
+    @Test
+    fun saveWithoutKey_dropsAllThreeKeys() {
+        val p = FakeSharedPreferences()
+        val src = GenParams(apiKey = "o", geminiKey = "g", claudeKey = "c")
+        SecureStore.saveTo(p, src)
+        SecureStore.saveTo(p, src, includeKey = false)
+        assertFalse(p.contains(SecureStore.KEY_API))
+        assertFalse(p.contains(SecureStore.KEY_GEMINI))
+        assertFalse(p.contains(SecureStore.KEY_CLAUDE))
+    }
+
+    @Test
+    fun provider_ofUnknownIsOllama() {
+        assertEquals(Provider.OLLAMA, Provider.of("x"))
+        assertEquals(Provider.GEMINI, Provider.of("gemini"))
     }
 
     private class FakeSharedPreferences : SharedPreferences {

@@ -45,5 +45,17 @@ data class GenParams(
     var numCtx: String = "",
     var numPredict: String = "",
     var seed: String = "",
-    var keepAlive: String = ""
-)
+    var keepAlive: String = "",
+    var provider: String = "ollama",      // Provider.id; `model` is this provider's model
+    var geminiKey: String = "",
+    var claudeKey: String = ""            // `apiKey` stays the Ollama key
+) {
+    val activeProvider: Provider get() = Provider.of(provider)
+    val activeKey: String get() = keyFor(activeProvider)
+
+    fun keyFor(p: Provider): String = when (p) {
+        Provider.OLLAMA -> apiKey
+        Provider.GEMINI -> geminiKey
+        Provider.CLAUDE -> claudeKey
+    }
+}
