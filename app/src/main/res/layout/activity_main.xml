@@ -5,19 +5,50 @@
     android:orientation="vertical"
     android:padding="8dp">
 
-    <!-- model dropdown + refresh -->
+    <!-- SendG / LoadG on the left; compact model dropdown + refresh on the right -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
         android:gravity="center_vertical">
 
+        <Button
+            android:id="@+id/sendGBtn"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minWidth="0dp"
+            android:minHeight="44dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:textSize="12sp"
+            android:text="SendG"
+            android:contentDescription="Send summary to GitHub and clear the chat" />
+
+        <Button
+            android:id="@+id/loadGBtn"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:minWidth="0dp"
+            android:minHeight="44dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:textSize="12sp"
+            android:text="LoadG"
+            android:contentDescription="Load the last summary from GitHub" />
+
+        <Space
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
         <com.google.android.material.textfield.TextInputLayout
             android:id="@+id/modelLayout"
-            style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
-            android:layout_width="0dp"
+            style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense.ExposedDropdownMenu"
+            android:layout_width="160dp"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
             android:hint="Model">
 
             <com.google.android.material.textfield.MaterialAutoCompleteTextView
@@ -26,6 +57,7 @@
                 android:layout_height="wrap_content"
                 android:inputType="textNoSuggestions"
                 android:singleLine="true"
+                android:textSize="13sp"
                 android:importantForAutofill="no" />
         </com.google.android.material.textfield.TextInputLayout>
 
@@ -34,11 +66,13 @@
             style="?attr/materialButtonOutlinedStyle"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:minWidth="48dp"
-            android:minHeight="48dp"
+            android:layout_marginStart="4dp"
+            android:minWidth="0dp"
+            android:minHeight="44dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
             android:text="\u21BB"
-            android:textSize="18sp"
+            android:textSize="16sp"
             android:contentDescription="Refresh models" />
     </LinearLayout>
 

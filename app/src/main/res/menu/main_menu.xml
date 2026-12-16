@@ -11,6 +11,10 @@
         android:title="Config\u2026"
         app:showAsAction="never" />
     <item
+        android:id="@+id/action_github"
+        android:title="GitHub…"
+        app:showAsAction="never" />
+    <item
         android:id="@+id/action_attach"
         android:title="Attach image\u2026"
         app:showAsAction="never" />

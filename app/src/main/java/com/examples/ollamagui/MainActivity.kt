@@ -11,6 +11,7 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.widget.ArrayAdapter
+import android.widget.AutoCompleteTextView
 import android.widget.EditText
 import android.widget.Filter
 import android.widget.LinearLayout
@@ -111,6 +112,8 @@ class MainActivity : AppCompatActivity(), ChatUi {
         binding.refreshBtn.setOnClickListener { loadModels() }
         binding.sendBtn.setOnClickListener { send() }
         binding.stopBtn.setOnClickListener { stop() }
+        binding.sendGBtn.setOnClickListener { sendSummary() }
+        binding.loadGBtn.setOnClickListener { loadSummary() }
 
         vm.ui = this
         busyChanged(vm.busy)
@@ -147,7 +150,15 @@ class MainActivity : AppCompatActivity(), ChatUi {
 
     override fun busyChanged(busy: Boolean) {
         binding.sendBtn.isEnabled = !busy
+        binding.sendGBtn.isEnabled = !busy
+        binding.loadGBtn.isEnabled = !busy
         binding.stopBtn.isEnabled = busy
+    }
+
+    // The whole list was cleared or replaced: a full refresh is the honest notify.
+    override fun chatReplaced() {
+        adapter.notifyDataSetChanged()
+        scrollToEnd()
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
@@ -159,6 +170,7 @@ class MainActivity : AppCompatActivity(), ChatUi {
         when (item.itemId) {
             R.id.action_parameters -> showParameters()
             R.id.action_config -> showConfig()
+            R.id.action_github -> showGitHub()
             R.id.action_attach -> pickImage.launch("image/*")
             R.id.action_new -> newChat()
             R.id.action_copy -> copyReply()
@@ -427,6 +439,131 @@ class MainActivity : AppCompatActivity(), ChatUi {
             .setNegativeButton("Cancel", null)
             .show()
     }
+
+    // ---- GitHub summaries ----------------------------------------------------
+
+    private fun sendSummary() {
+        val gh = SecureStore.loadGitHub(this)
+        val model = binding.modelInput.text?.toString()?.trim().orEmpty()
+        if (gh.model.isBlank() && model.isEmpty()) {
+            setStatus("Enter a model name")
+            return
+        }
+        vm.sendSummary(params.copy(model = model), gh)
+    }
+
+    private fun loadSummary() {
+        val gh = SecureStore.loadGitHub(this)
+        if (messages.isEmpty()) {
+            vm.loadSummary(gh)
+            return
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Load last summary")
+            .setMessage("Replace current chat?")
+            .setPositiveButton("Replace") { _, _ -> vm.loadSummary(gh) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showGitHub() {
+        val gh = SecureStore.loadGitHub(this)
+        val pad = dp(16)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+        }
+
+        val loginField = EditText(this).apply {
+            setText(gh.login)
+            hint = "GitHub user name"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            isSingleLine = true
+        }
+        root.addView(labeled("Login", loginField))
+
+        val tokenField = EditText(this).apply {
+            setText(gh.token)
+            hint = "Fine-grained token (Contents: read & write)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            isSingleLine = true
+        }
+        root.addView(labeled("Token", tokenField))
+
+        val repoField = AutoCompleteTextView(this).apply {
+            setText(gh.repo)
+            hint = "owner/repo"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            isSingleLine = true
+            threshold = 1
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val repoRefresh = android.widget.Button(this).apply {
+            text = "↻"
+            contentDescription = "Load repos"
+            setOnClickListener {
+                val token = tokenField.text.toString().trim()
+                if (token.isEmpty()) {
+                    toast("Enter the token first")
+                    return@setOnClickListener
+                }
+                lifecycleScope.launch {
+                    try {
+                        val repos = withContext(Dispatchers.IO) { vm.github.listRepos(token) }
+                        repoField.setAdapter(UnfilteredAdapter(this@MainActivity, repos))
+                        if (repos.isEmpty()) toast("No repos visible to this token")
+                        else repoField.showDropDown()
+                    } catch (e: Exception) {
+                        toast(e.message ?: e.toString())
+                    }
+                }
+            }
+        }
+        val repoRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            // full width, so the weighted repo field gets the space left of ↻
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            addView(repoField)
+            addView(repoRefresh)
+        }
+        root.addView(labeled("Repo", repoRow))
+
+        val modelField = AutoCompleteTextView(this).apply {
+            setText(gh.model)
+            hint = "empty = current model"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            isSingleLine = true
+            setAdapter(UnfilteredAdapter(this@MainActivity, modelChoices))
+            setOnClickListener { showDropDown() }
+        }
+        root.addView(labeled("Summary model", modelField))
+
+        val scroll = ScrollView(this).apply { addView(root) }
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle("GitHub")
+            .setView(scroll)
+            .setPositiveButton("OK") { _, _ ->
+                SecureStore.saveGitHub(
+                    this,
+                    GitHubConfig(
+                        login = loginField.text.toString().trim(),
+                        token = tokenField.text.toString().trim(),
+                        repo = repoField.text.toString().trim(),
+                        model = modelField.text.toString().trim()
+                    )
+                )
+                setStatus("GitHub saved")
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
 
     private fun switchRow(label: String, checked: Boolean): SwitchMaterial =
         SwitchMaterial(this).apply {
