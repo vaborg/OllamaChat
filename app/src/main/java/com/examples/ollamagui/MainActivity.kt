@@ -44,18 +44,12 @@ class MainActivity : AppCompatActivity(), ChatUi {
 
     private val params = GenParams()
 
-    // Suggestions shown when /api/tags returns nothing (typical for the cloud
-    // host). The field stays editable, so pick from the dropdown or type any
-    // current name from the Ollama cloud models page.
-    private val cloudPresets = listOf(
-        "gpt-oss:120b",
-        "gpt-oss:20b",
-        "qwen3-vl:235b-cloud",
-        "glm-5:cloud",
-        "deepseek-v3.1:671b-cloud"
-    )
+    // Suggestions shown when the provider's model list can't be loaded (e.g.
+    // /api/tags is empty on the Ollama cloud host). The field stays editable,
+    // so pick from the dropdown or type any current model name.
+    private val presets: List<String> get() = params.activeProvider.presets
     private var modelChoices: List<String>
-        get() = vm.modelChoices.ifEmpty { cloudPresets }
+        get() = vm.modelChoices.ifEmpty { presets }
         set(v) {
             vm.modelChoices = v
         }
@@ -105,6 +99,9 @@ class MainActivity : AppCompatActivity(), ChatUi {
 
         // restore all persisted settings
         SecureStore.load(this, params)
+        if (params.model.isEmpty() && params.activeProvider != Provider.OLLAMA) {
+            params.model = presets.first()
+        }
 
         setupModelInput()
         if (params.model.isNotEmpty()) binding.modelInput.setText(params.model, false)
@@ -197,13 +194,16 @@ class MainActivity : AppCompatActivity(), ChatUi {
     private fun loadModels() {
         setStatus("Loading models\u2026")
         lifecycleScope.launch {
-            val list = try {
-                val p = params.copy()
+            val p = params.copy()
+            var error: String? = null
+            val list = if (vm.missingKeyText(p) != null) emptyList() else try {
                 withContext(Dispatchers.IO) { vm.providerFor(p.activeProvider).listModels(p) }
             } catch (e: Exception) {
+                error = e.message
                 emptyList()
             }
-            modelChoices = if (list.isEmpty()) cloudPresets else list
+            if (p.provider != params.provider) return@launch   // provider changed meanwhile
+            modelChoices = if (list.isEmpty()) presets else list
             vm.modelsLoaded = true
             val currentText = binding.modelInput.text?.toString().orEmpty()
             binding.modelInput.setAdapter(UnfilteredAdapter(this@MainActivity, modelChoices))
@@ -211,8 +211,10 @@ class MainActivity : AppCompatActivity(), ChatUi {
                 binding.modelInput.setText(currentText, false)
             }
             setStatus(
-                if (list.isEmpty()) "No list from host \u2014 type a model (presets available)"
-                else "${list.size} model(s)"
+                vm.missingKeyText(p)
+                    ?: if (list.isNotEmpty()) "${p.activeProvider.label}: ${list.size} model(s)"
+                    else "No list from ${p.activeProvider.label}" +
+                            (error?.let { " ($it)" } ?: "") + " \u2014 type a model (presets available)"
             )
         }
     }
@@ -388,7 +390,7 @@ class MainActivity : AppCompatActivity(), ChatUi {
             .show()
     }
 
-    // ---- config dialog (host, API key, endpoint) ---------------------------
+    // ---- config dialog (provider, key, host, endpoint) ------------------------
 
     private fun showConfig() {
         val pad = dp(16)
@@ -397,21 +399,38 @@ class MainActivity : AppCompatActivity(), ChatUi {
             setPadding(pad, pad, pad, pad)
         }
 
+        val providers = Provider.values().toList()
+        val providerSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                providers.map { it.label }
+            )
+            setSelection(providers.indexOf(params.activeProvider))
+        }
+        root.addView(labeled("Provider", providerSpinner))
+
+        // Keys being edited, one per provider; the field shows the selected one.
+        val keys = HashMap<Provider, String>().apply {
+            providers.forEach { put(it, params.keyFor(it)) }
+        }
+        var shown = params.activeProvider
+        val keyField = EditText(this).apply {
+            setText(keys[shown])
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            isSingleLine = true
+        }
+        val keyRow = labeled("API key", keyField)
+        root.addView(keyRow)
+
         val hostField = EditText(this).apply {
             setText(params.host)
             hint = "https://ollama.com"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             isSingleLine = true
         }
-        root.addView(labeled("Host", hostField))
-
-        val keyField = EditText(this).apply {
-            setText(params.apiKey)
-            hint = "Bearer key for cloud (ollama.com)"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            isSingleLine = true
-        }
-        root.addView(labeled("API key", keyField))
+        val hostRow = labeled("Host", hostField)
+        root.addView(hostRow)
 
         val endpoint = Spinner(this).apply {
             adapter = ArrayAdapter(
@@ -421,7 +440,32 @@ class MainActivity : AppCompatActivity(), ChatUi {
             )
             setSelection(if (params.endpoint == "/api/generate") 1 else 0)
         }
-        root.addView(labeled("Endpoint", endpoint))
+        val endpointRow = labeled("Endpoint", endpoint)
+        root.addView(endpointRow)
+
+        fun showFor(p: Provider) {
+            keyField.hint = when (p) {
+                Provider.OLLAMA -> "Bearer key for cloud (ollama.com)"
+                Provider.GEMINI -> "Gemini API key (Google AI Studio)"
+                Provider.CLAUDE -> "Claude API key (Claude Console)"
+            }
+            val ollama = p == Provider.OLLAMA
+            hostRow.visibility = if (ollama) View.VISIBLE else View.GONE
+            endpointRow.visibility = if (ollama) View.VISIBLE else View.GONE
+        }
+        showFor(shown)
+        providerSpinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                val p = providers[pos]
+                if (p == shown) return
+                keys[shown] = keyField.text.toString().trim()
+                shown = p
+                keyField.setText(keys[p])
+                showFor(p)
+            }
+
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+        }
 
         val scroll = ScrollView(this).apply { addView(root) }
 
@@ -429,14 +473,30 @@ class MainActivity : AppCompatActivity(), ChatUi {
             .setTitle("Config")
             .setView(scroll)
             .setPositiveButton("OK") { _, _ ->
-                val oldHost = params.host
-                val oldKey = params.apiKey
+                keys[shown] = keyField.text.toString().trim()
+                val old = params.copy()
+                // keep the current provider's model typed in the box
+                val typed = binding.modelInput.text?.toString()?.trim().orEmpty()
+                if (typed.isNotEmpty()) SecureStore.saveModel(this, old.activeProvider, typed)
+
+                params.provider = shown.id
+                params.apiKey = keys[Provider.OLLAMA].orEmpty()
+                params.geminiKey = keys[Provider.GEMINI].orEmpty()
+                params.claudeKey = keys[Provider.CLAUDE].orEmpty()
                 params.host = hostField.text.toString().trim().ifEmpty { "https://ollama.com" }
-                params.apiKey = keyField.text.toString().trim()
                 params.endpoint =
                     if (endpoint.selectedItemPosition == 1) "/api/generate" else "/api/chat"
+
+                val switched = params.provider != old.provider
+                if (switched) {
+                    params.model = SecureStore.modelFor(this, shown)
+                        .ifEmpty { if (shown == Provider.OLLAMA) "" else presets.first() }
+                    binding.modelInput.setText(params.model, false)
+                    vm.modelChoices = emptyList()
+                    binding.modelInput.setAdapter(UnfilteredAdapter(this, modelChoices))
+                }
                 SecureStore.save(this, params)
-                if (params.host != oldHost || params.apiKey != oldKey) {
+                if (switched || params.host != old.host || params.activeKey != old.activeKey) {
                     loadModels()
                 } else {
                     setStatus("Config saved")
@@ -546,7 +606,7 @@ class MainActivity : AppCompatActivity(), ChatUi {
             setAdapter(UnfilteredAdapter(this@MainActivity, modelChoices))
             setOnClickListener { showDropDown() }
         }
-        root.addView(labeled("Summary model", modelField))
+        root.addView(labeled("Summary model (${params.activeProvider.label})", modelField))
 
         val scroll = ScrollView(this).apply { addView(root) }
 
