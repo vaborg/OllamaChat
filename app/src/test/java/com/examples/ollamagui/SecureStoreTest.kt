@@ -66,6 +66,19 @@ class SecureStoreTest {
         assertEquals("b", loaded.model)
     }
 
+    @Test
+    fun github_roundTripAndTokenOmitted() {
+        val p = FakeSharedPreferences()
+        val c = GitHubConfig("me", "tok", "me/notes", "gpt-oss:20b")
+        SecureStore.saveGitHubTo(p, c)
+        val d = GitHubConfig()
+        SecureStore.loadGitHubFrom(p, d)
+        assertEquals(c, d)
+
+        SecureStore.saveGitHubTo(p, c, includeToken = false)
+        assertFalse(p.contains(SecureStore.KEY_GH_TOKEN))
+    }
+
     private class FakeSharedPreferences : SharedPreferences {
         private val data = HashMap<String, Any?>()
 

@@ -12,6 +12,15 @@ data class ChatMessage(
     var streaming: Boolean = false
 )
 
+/** GitHub summary settings (⋮ → GitHub…). `repo` is "owner/name" or just
+ *  "name" (owner = login); `model` empty means the current chat model. */
+data class GitHubConfig(
+    var login: String = "",
+    var token: String = "",
+    var repo: String = "",
+    var model: String = ""
+)
+
 /** Everything the request builder needs. Strings are kept raw and parsed lazily
  *  so an empty field simply drops out of the JSON rather than sending 0.
  *

@@ -29,6 +29,10 @@ object SecureStore {
     const val KEY_NUM_PREDICT = "num_predict"
     const val KEY_SEED = "seed"
     const val KEY_KEEP_ALIVE = "keep_alive"
+    const val KEY_GH_LOGIN = "gh_login"
+    const val KEY_GH_TOKEN = "gh_token"
+    const val KEY_GH_REPO = "gh_repo"
+    const val KEY_GH_MODEL = "gh_model"
 
     private const val PLAIN_FILE = FILE + "_plain"
 
@@ -86,6 +90,35 @@ object SecureStore {
     fun save(ctx: Context, params: GenParams) {
         val p = prefs(ctx)
         saveTo(p, params, includeKey = encrypted)
+    }
+
+    fun loadGitHub(ctx: Context): GitHubConfig {
+        val p = prefs(ctx)
+        val cfg = GitHubConfig()
+        loadGitHubFrom(p, cfg)
+        if (!encrypted && p.contains(KEY_GH_TOKEN)) p.edit().remove(KEY_GH_TOKEN).apply()
+        return cfg
+    }
+
+    fun saveGitHub(ctx: Context, cfg: GitHubConfig) {
+        val p = prefs(ctx)
+        saveGitHubTo(p, cfg, includeToken = encrypted)
+    }
+
+    internal fun loadGitHubFrom(p: SharedPreferences, cfg: GitHubConfig) {
+        cfg.login = p.getString(KEY_GH_LOGIN, cfg.login) ?: cfg.login
+        cfg.token = p.getString(KEY_GH_TOKEN, cfg.token) ?: cfg.token
+        cfg.repo = p.getString(KEY_GH_REPO, cfg.repo) ?: cfg.repo
+        cfg.model = p.getString(KEY_GH_MODEL, cfg.model) ?: cfg.model
+    }
+
+    internal fun saveGitHubTo(p: SharedPreferences, cfg: GitHubConfig, includeToken: Boolean = true) {
+        val e = p.edit()
+        if (includeToken) e.putString(KEY_GH_TOKEN, cfg.token) else e.remove(KEY_GH_TOKEN)
+        e.putString(KEY_GH_LOGIN, cfg.login)
+            .putString(KEY_GH_REPO, cfg.repo)
+            .putString(KEY_GH_MODEL, cfg.model)
+            .apply()
     }
 
     internal fun loadFrom(p: SharedPreferences, target: GenParams) {
