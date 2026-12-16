@@ -47,6 +47,9 @@ class OllamaClient {
     @Volatile
     private var cancelled = false
 
+    /** True after Stop, until the next request starts. */
+    val isCancelled: Boolean get() = cancelled
+
     /** Abort the in-flight request, if any (wired to the Stop button). Also
      *  stops a web-tool round between HTTP calls. */
     fun cancel() {

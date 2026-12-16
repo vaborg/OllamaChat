@@ -1,6 +1,7 @@
 package com.examples.ollamagui
 
 import androidx.lifecycle.ViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -8,6 +9,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.time.LocalDateTime
 
 /** What the ViewModel tells the current Activity. Null between an Activity
  *  being destroyed and its replacement attaching (rotation, dark mode, …). */
@@ -15,6 +19,7 @@ interface ChatUi {
     fun messageChanged(index: Int)
     fun statusChanged(text: String)
     fun busyChanged(busy: Boolean)
+    fun chatReplaced()   // messages list cleared or swapped wholesale
 }
 
 /** Chat state and the running request. Survives configuration changes, so a
@@ -23,6 +28,7 @@ interface ChatUi {
 class ChatViewModel : ViewModel() {
 
     val client = OllamaClient()
+    val github = GitHubClient()
     val messages = ArrayList<ChatMessage>()
     val pendingImages = ArrayList<String>()
     var pendingSaveText = ""
@@ -95,6 +101,99 @@ class ChatViewModel : ViewModel() {
         }
     }
 
+    // ---- GitHub summaries (SendG / LoadG) -----------------------------------
+
+    /** Null if login/repo/token are missing (status already set). */
+    private fun checkGitHub(gh: GitHubConfig): GitHubConfig? {
+        if (gh.token.isBlank() || GitHubClient.fullRepo(gh.login, gh.repo) == null) {
+            setStatus(GITHUB_SETUP)
+            return null
+        }
+        return gh.copy()
+    }
+
+    /** Summarize the chat with the summary model, save it to GitHub as
+     *  summaries/<time>_<title>.md (commit message = title) and, only once
+     *  GitHub confirmed, clear the chat. */
+    fun sendSummary(params: GenParams, gh: GitHubConfig) {
+        if (busy) return
+        if (messages.none { it.content.isNotBlank() || it.images.isNotEmpty() }) {
+            setStatus("Nothing to summarize")
+            return
+        }
+        val cfg = checkGitHub(gh) ?: return
+        val model = cfg.model.trim().ifEmpty { params.model }
+        val prompt = Summary.prompt(Summary.transcript(messages))
+        setBusy(true)
+        setStatus("Summarizing…")
+        scope.launch {
+            try {
+                val reply = withContext(Dispatchers.IO) {
+                    client.complete(params.copy(model = model, stream = false, think = false), prompt)
+                }
+                val parsed = Summary.parse(reply)
+                if (parsed.body.isBlank()) throw IOException("The model returned an empty summary")
+                val now = LocalDateTime.now()
+                val name = Summary.fileName(parsed.title, now)
+                setStatus("Saving to GitHub…")
+                withContext(Dispatchers.IO) {
+                    github.putFile(
+                        cfg, "${Summary.DIR}/$name",
+                        Summary.fileContent(parsed.title, model, now, parsed.body),
+                        parsed.title
+                    )
+                }
+                messages.clear()
+                pendingImages.clear()
+                ui?.chatReplaced()
+                setStatus("Saved $name")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                setStatus(failText(e))
+            } finally {
+                setBusy(false)
+            }
+        }
+    }
+
+    /** Replace the chat with the newest summary from GitHub, as a system
+     *  message (background for the next conversation). */
+    fun loadSummary(gh: GitHubConfig) {
+        if (busy) return
+        val cfg = checkGitHub(gh) ?: return
+        setBusy(true)
+        setStatus("Loading summary…")
+        scope.launch {
+            try {
+                val loaded = withContext(Dispatchers.IO) {
+                    val name = Summary.newest(github.listDir(cfg, Summary.DIR))
+                    name?.let { it to github.readFile(cfg, "${Summary.DIR}/$it") }
+                }
+                if (loaded == null) {
+                    setStatus("No summaries yet")
+                } else {
+                    messages.clear()
+                    pendingImages.clear()
+                    messages.add(ChatMessage("system", content = loaded.second))
+                    ui?.chatReplaced()
+                    setStatus("Loaded ${loaded.first}")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                setStatus(failText(e))
+            } finally {
+                setBusy(false)
+            }
+        }
+    }
+
+    private fun failText(e: Exception): String =
+        if (e is GitHubException) e.message ?: "GitHub error"
+        else if (e is IOException && client.isCancelled) "Stopped"
+        else "Error: ${e.message ?: e.toString()}"
+
     /** Redraw at most every REFRESH_MS while tokens stream in: rebinding (and
      *  re-linkifying) the whole message on every token makes long replies lag. */
     private fun scheduleRefresh(idx: Int) {
@@ -119,5 +218,6 @@ class ChatViewModel : ViewModel() {
 
     companion object {
         private const val REFRESH_MS = 50L
+        const val GITHUB_SETUP = "Set up GitHub (⋮ → GitHub…)"
     }
 }
