@@ -98,10 +98,18 @@ class OllamaClient {
         if (options.length() > 0) root.put("options", options)
         if (params.keepAlive.isNotBlank()) root.put("keep_alive", params.keepAlive.trim())
 
+        // A loaded GitHub summary (role "system") is background for every
+        // request, so it is sent even with History off.
+        val system = history.filter { it.role == "system" && it.content.isNotBlank() }
+
         if (params.endpoint == "/api/chat") {
             val messages = JSONArray()
+            for (s in system) {
+                messages.put(JSONObject().put("role", "system").put("content", s.content))
+            }
             if (params.history) {
                 for (m in history) {
+                    if (m.role == "system") continue
                     // A reply that failed or was stopped before any text has
                     // nothing useful to resend.
                     if (m.role == "assistant" && m.content.isEmpty()) continue
@@ -120,6 +128,9 @@ class OllamaClient {
             root.put("messages", messages)
             if (params.web) root.put("tools", WebTools.toolsJson())
         } else {
+            if (system.isNotEmpty()) {
+                root.put("system", system.joinToString("\n\n") { it.content })
+            }
             root.put("prompt", userText)
             if (imagesB64.isNotEmpty()) root.put("images", JSONArray(imagesB64))
         }
@@ -239,6 +250,43 @@ class OllamaClient {
                 st.thinkOpen = false
             }
             return !st.failed
+        }
+    }
+
+    /** One-shot, non-streaming /api/chat call (no thinking, no tools) that
+     *  returns the reply text. Blocking: call from Dispatchers.IO. Stop
+     *  ([cancel]) aborts it with an IOException. */
+    fun complete(params: GenParams, prompt: String): String {
+        cancelled = false
+        val body = JSONObject()
+            .put("model", params.model)
+            .put("stream", false)
+            .put("think", false)
+            .put(
+                "messages", JSONArray().put(
+                    JSONObject().put("role", "user").put("content", prompt)
+                )
+            )
+        val req = Request.Builder()
+            .url(params.host.trimEnd('/') + "/api/chat")
+            .post(body.toString().toRequestBody("application/json".toMediaType()))
+            .auth(params.apiKey)
+            .build()
+        try {
+            return startCall(http, req).execute().use { resp ->
+                val txt = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val msg = try {
+                        JSONObject(txt).optString("error", txt)
+                    } catch (e: Exception) {
+                        txt
+                    }
+                    throw IOException("HTTP ${resp.code}: ${msg.take(300)}")
+                }
+                JSONObject(txt).optJSONObject("message")?.optString("content", "").orEmpty()
+            }
+        } finally {
+            activeCall = null
         }
     }
 

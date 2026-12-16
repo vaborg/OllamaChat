@@ -283,7 +283,13 @@ class MainActivity : AppCompatActivity(), ChatUi {
         }
         val sb = StringBuilder()
         for (m in messages) {
-            sb.append(if (m.role == "user") "You:\n" else "Assistant:\n")
+            sb.append(
+                when (m.role) {
+                    "user" -> "You:\n"
+                    "system" -> "Summary:\n"
+                    else -> "Assistant:\n"
+                }
+            )
             if (m.activity.isNotEmpty()) sb.append(m.activity).append("\n")
             if (m.thinking.isNotEmpty()) {
                 sb.append("[thinking]\n").append(m.thinking).append("\n[/thinking]\n")

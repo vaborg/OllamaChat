@@ -55,6 +55,15 @@ class ChatAdapter(private val items: List<ChatMessage>) :
     override fun onBindViewHolder(h: VH, position: Int) {
         val m = items[position]
 
+        if (m.role == "system") {
+            bindSummary(h, m)
+            return
+        }
+        // Holders are recycled: undo what bindSummary may have set.
+        h.role.setOnClickListener(null)
+        h.role.isClickable = false
+        h.content.visibility = View.VISIBLE
+
         if (m.role == "user") {
             h.role.text = "You"
             h.role.setTextColor(0xFF1A7F37.toInt())
@@ -93,6 +102,29 @@ class ChatAdapter(private val items: List<ChatMessage>) :
 
         val text = displayText(m)
         h.content.text = if (text.isEmpty() && m.streaming) "\u2026" else linkify(text)
+    }
+
+    /** A loaded GitHub summary: one tappable line, full text when expanded. */
+    private fun bindSummary(h: VH, m: ChatMessage) {
+        h.role.text = (if (m.expanded) "▾ " else "▸ ") +
+                "📄 Summary: " + Summary.titleOf(m.content)
+        h.role.setTextColor(0xFF6F42C1.toInt())
+        h.role.setOnClickListener {
+            val pos = h.bindingAdapterPosition
+            if (pos != RecyclerView.NO_POSITION) {
+                m.expanded = !m.expanded
+                notifyItemChanged(pos)
+            }
+        }
+        h.thinkHeader.visibility = View.GONE
+        h.thinkBody.visibility = View.GONE
+        h.activity.visibility = View.GONE
+        if (m.expanded) {
+            h.content.visibility = View.VISIBLE
+            h.content.text = linkify(m.content)
+        } else {
+            h.content.visibility = View.GONE
+        }
     }
 
     companion object {

@@ -45,6 +45,29 @@ class OllamaClientTest {
     }
 
     @Test
+    fun systemSummary_sentFirstEvenWithHistoryOff() {
+        val h = listOf(
+            ChatMessage("system", content = "# S\nfacts"),
+            ChatMessage("user", content = "old")
+        )
+        val msgs = messagesOf(
+            OllamaClient().buildBody(params.copy(history = false), h, "new", emptyList())
+        )
+        assertEquals(2, msgs.length())
+        assertEquals("system", msgs.getJSONObject(0).getString("role"))
+        assertEquals("new", msgs.getJSONObject(1).getString("content"))
+    }
+
+    @Test
+    fun systemSummary_generateEndpointUsesSystemField() {
+        val h = listOf(ChatMessage("system", content = "# S\nfacts"))
+        val o = JSONObject(
+            OllamaClient().buildBody(params.copy(endpoint = "/api/generate"), h, "q", emptyList())
+        )
+        assertEquals("# S\nfacts", o.getString("system"))
+    }
+
+    @Test
     fun historyOff_sendsOnlyCurrentTurn() {
         val history = listOf(ChatMessage("user", content = "old", images = listOf("AAA")))
         val body = OllamaClient().buildBody(params.copy(history = false), history, "new", emptyList())
