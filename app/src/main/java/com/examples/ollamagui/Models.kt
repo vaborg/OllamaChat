@@ -6,6 +6,8 @@ data class ChatMessage(
     var content: String = "",
     var thinking: String = "",
     var activity: String = "",       // web-tool lines ("🔎 searching: …"); never sent to the model
+    var error: String = "",          // "[Error] …" lines; shown, never sent to the model
+    val images: List<String> = emptyList(),   // base64 images (user turns); resent with history
     var expanded: Boolean = false,   // is the thinking block open?
     var streaming: Boolean = false
 )

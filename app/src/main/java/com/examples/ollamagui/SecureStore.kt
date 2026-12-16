@@ -8,7 +8,8 @@ import androidx.security.crypto.MasterKeys
 /** Small persisted store. The API key is sensitive, so values are kept in an
  *  EncryptedSharedPreferences file backed by the Android keystore. If the
  *  keystore is unavailable for any reason, it falls back to a plain file so the
- *  app still runs (the key is simply unencrypted in that case). */
+ *  app still runs, but the API key is then never written to disk (it lasts
+ *  until the app is closed) and [isEncrypted] reports false so the UI can warn. */
 object SecureStore {
 
     private const val FILE = "ollamagui_secure"
@@ -29,8 +30,13 @@ object SecureStore {
     const val KEY_SEED = "seed"
     const val KEY_KEEP_ALIVE = "keep_alive"
 
+    private const val PLAIN_FILE = FILE + "_plain"
+
     @Volatile
     private var cached: SharedPreferences? = null
+
+    @Volatile
+    private var encrypted = true
 
     private fun prefs(ctx: Context): SharedPreferences {
         cached?.let { return it }
@@ -41,15 +47,26 @@ object SecureStore {
 
     private fun createPrefs(ctx: Context): SharedPreferences = try {
         val master = MasterKeys.getOrCreate(MasterKeys.AES256_GCM_SPEC)
-        EncryptedSharedPreferences.create(
+        val p = EncryptedSharedPreferences.create(
             FILE,
             master,
             ctx,
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
         )
+        encrypted = true
+        // Drop a plain copy left by an earlier fallback (older versions stored the key there).
+        ctx.deleteSharedPreferences(PLAIN_FILE)
+        p
     } catch (e: Exception) {
-        ctx.getSharedPreferences(FILE + "_plain", Context.MODE_PRIVATE)
+        encrypted = false
+        ctx.getSharedPreferences(PLAIN_FILE, Context.MODE_PRIVATE)
+    }
+
+    /** False when the keystore failed and settings live in a plain file. */
+    fun isEncrypted(ctx: Context): Boolean {
+        prefs(ctx)
+        return encrypted
     }
 
     fun get(ctx: Context, key: String, def: String = ""): String =
@@ -60,11 +77,15 @@ object SecureStore {
     }
 
     fun load(ctx: Context, target: GenParams) {
-        loadFrom(prefs(ctx), target)
+        val p = prefs(ctx)
+        loadFrom(p, target)
+        // Plain fallback: never leave the key on disk (an older version may have written it).
+        if (!encrypted && p.contains(KEY_API)) p.edit().remove(KEY_API).apply()
     }
 
     fun save(ctx: Context, params: GenParams) {
-        saveTo(prefs(ctx), params)
+        val p = prefs(ctx)
+        saveTo(p, params, includeKey = encrypted)
     }
 
     internal fun loadFrom(p: SharedPreferences, target: GenParams) {
@@ -87,9 +108,10 @@ object SecureStore {
         target.keepAlive = p.getString(KEY_KEEP_ALIVE, target.keepAlive) ?: target.keepAlive
     }
 
-    internal fun saveTo(p: SharedPreferences, params: GenParams) {
-        p.edit()
-            .putString(KEY_API, params.apiKey)
+    internal fun saveTo(p: SharedPreferences, params: GenParams, includeKey: Boolean = true) {
+        val e = p.edit()
+        if (includeKey) e.putString(KEY_API, params.apiKey) else e.remove(KEY_API)
+        e
             .putString(KEY_HOST, params.host)
             .putString(KEY_MODEL, params.model)
             .putString(KEY_ENDPOINT, params.endpoint)

@@ -17,32 +17,32 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.examples.ollamagui.databinding.ActivityMainBinding
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.switchmaterial.SwitchMaterial
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : AppCompatActivity(), ChatUi {
 
     private lateinit var binding: ActivityMainBinding
-    private val client = OllamaClient()
 
-    private val messages = ArrayList<ChatMessage>()
+    // Transcript, attachments and the running request live in the ViewModel,
+    // so they survive rotation / dark-mode switch / split-screen.
+    private lateinit var vm: ChatViewModel
+    private val client get() = vm.client
+    private val messages get() = vm.messages
+    private val pendingImages get() = vm.pendingImages
     private lateinit var adapter: ChatAdapter
 
     private val params = GenParams()
-    private val pendingImages = ArrayList<String>()
-    private var pendingSaveText = ""
-
-    private var streamJob: Job? = null
-    private var busy = false
 
     // Suggestions shown when /api/tags returns nothing (typical for the cloud
     // host). The field stays editable, so pick from the dropdown or type any
@@ -54,7 +54,11 @@ class MainActivity : AppCompatActivity() {
         "glm-5:cloud",
         "deepseek-v3.1:671b-cloud"
     )
-    private var modelChoices: List<String> = cloudPresets
+    private var modelChoices: List<String>
+        get() = vm.modelChoices.ifEmpty { cloudPresets }
+        set(v) {
+            vm.modelChoices = v
+        }
 
     // ---- activity-result launchers (registered before STARTED) -------------
 
@@ -76,7 +80,7 @@ class MainActivity : AppCompatActivity() {
             if (uri == null) return@registerForActivityResult
             try {
                 contentResolver.openOutputStream(uri)?.use {
-                    it.write(pendingSaveText.toByteArray())
+                    it.write(vm.pendingSaveText.toByteArray())
                 }
                 setStatus("Chat saved")
             } catch (e: Exception) {
@@ -91,6 +95,9 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        vm = ViewModelProvider(this)[ChatViewModel::class.java]
+        val fresh = !vm.modelsLoaded   // first start, not a recreation
+
         adapter = ChatAdapter(messages)
         binding.chatList.layoutManager = LinearLayoutManager(this)
         binding.chatList.adapter = adapter
@@ -104,9 +111,43 @@ class MainActivity : AppCompatActivity() {
         binding.refreshBtn.setOnClickListener { loadModels() }
         binding.sendBtn.setOnClickListener { send() }
         binding.stopBtn.setOnClickListener { stop() }
-        binding.stopBtn.isEnabled = false
 
-        loadModels()
+        vm.ui = this
+        busyChanged(vm.busy)
+        statusChanged(vm.status)
+        scrollToEnd()
+
+        if (fresh) loadModels()
+
+        if (!vm.warnedPlainStore && !SecureStore.isEncrypted(this)) {
+            vm.warnedPlainStore = true
+            Toast.makeText(
+                this,
+                "Secure storage unavailable: the API key will not be saved",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    override fun onDestroy() {
+        if (vm.ui === this) vm.ui = null
+        super.onDestroy()
+    }
+
+    // ---- ChatUi (called by the ViewModel) -----------------------------------
+
+    override fun messageChanged(index: Int) {
+        adapter.notifyItemChanged(index)
+        scrollToEnd()
+    }
+
+    override fun statusChanged(text: String) {
+        binding.statusText.text = text
+    }
+
+    override fun busyChanged(busy: Boolean) {
+        binding.sendBtn.isEnabled = !busy
+        binding.stopBtn.isEnabled = busy
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
@@ -130,7 +171,7 @@ class MainActivity : AppCompatActivity() {
     // ---- model dropdown ----------------------------------------------------
 
     private fun setupModelInput() {
-        modelChoices = cloudPresets
+        // modelChoices is the list already loaded (kept across rotation) or the presets
         binding.modelInput.setAdapter(UnfilteredAdapter(this, modelChoices))
         binding.modelInput.setOnItemClickListener { _, _, position, _ ->
             val selected = modelChoices.getOrNull(position).orEmpty()
@@ -150,6 +191,7 @@ class MainActivity : AppCompatActivity() {
                 emptyList()
             }
             modelChoices = if (list.isEmpty()) cloudPresets else list
+            vm.modelsLoaded = true
             val currentText = binding.modelInput.text?.toString().orEmpty()
             binding.modelInput.setAdapter(UnfilteredAdapter(this@MainActivity, modelChoices))
             if (binding.modelInput.text?.toString().orEmpty() != currentText) {
@@ -165,7 +207,7 @@ class MainActivity : AppCompatActivity() {
     // ---- send / stream -----------------------------------------------------
 
     private fun send() {
-        if (busy) return
+        if (vm.busy) return
         val text = binding.inputEdit.text.toString().trim()
         if (text.isEmpty() && pendingImages.isEmpty()) {
             setStatus("Type a message first")
@@ -184,9 +226,9 @@ class MainActivity : AppCompatActivity() {
         val images = pendingImages.toList()
         val body = client.buildBody(params, history, text, images)
 
-        val shown = if (images.isEmpty()) text
-        else (if (text.isEmpty()) "" else "$text\n") + "[${images.size} image(s) attached]"
-        messages.add(ChatMessage("user", content = shown))
+        // Images stay on the message so History can resend them; the adapter
+        // shows the "[N image(s) attached]" note.
+        messages.add(ChatMessage("user", content = text, images = images))
         val assistant = ChatMessage("assistant", streaming = true)
         if (params.web && params.endpoint != "/api/chat") {
             assistant.activity = WEB_NEEDS_CHAT   // sent without tools
@@ -198,52 +240,10 @@ class MainActivity : AppCompatActivity() {
 
         binding.inputEdit.setText("")
         pendingImages.clear()
-        setBusy(true)
 
-        streamJob = lifecycleScope.launch {
-            try {
-                // Snapshot: Parameters/Config dialogs may edit `params` while a
-                // multi-round web search is still running.
-                client.stream(params.copy(), body).collect { ev ->
-                    when (ev) {
-                        is Ev.ThinkStart -> assistant.expanded = true
-                        is Ev.Think -> {
-                            assistant.thinking += ev.text
-                            adapter.notifyItemChanged(idx)
-                            scrollToEnd()
-                        }
-                        is Ev.ThinkEnd -> {
-                            assistant.expanded = false
-                            adapter.notifyItemChanged(idx)
-                        }
-                        is Ev.Content -> {
-                            assistant.content += ev.text
-                            adapter.notifyItemChanged(idx)
-                            scrollToEnd()
-                        }
-                        is Ev.Activity -> {
-                            assistant.activity +=
-                                (if (assistant.activity.isEmpty()) "" else "\n") + ev.text
-                            adapter.notifyItemChanged(idx)
-                            setStatus(ev.text)
-                            scrollToEnd()
-                        }
-                        is Ev.Done -> setStatus(ev.status)
-                        is Ev.Err -> {
-                            assistant.content +=
-                                (if (assistant.content.isEmpty()) "" else "\n") +
-                                        "[Error] ${ev.message}"
-                            adapter.notifyItemChanged(idx)
-                            setStatus("Error")
-                        }
-                    }
-                }
-            } finally {
-                assistant.streaming = false
-                adapter.notifyItemChanged(idx)
-                setBusy(false)
-            }
-        }
+        // Snapshot: Parameters/Config dialogs may edit `params` while a
+        // multi-round web search is still running.
+        vm.startStream(params.copy(), body, assistant, idx)
     }
 
     private fun stop() {
@@ -254,7 +254,7 @@ class MainActivity : AppCompatActivity() {
     // ---- menu actions ------------------------------------------------------
 
     private fun newChat() {
-        if (busy) {
+        if (vm.busy) {
             setStatus("Stop the running request first")
             return
         }
@@ -288,9 +288,9 @@ class MainActivity : AppCompatActivity() {
             if (m.thinking.isNotEmpty()) {
                 sb.append("[thinking]\n").append(m.thinking).append("\n[/thinking]\n")
             }
-            sb.append(m.content).append("\n\n")
+            sb.append(ChatAdapter.displayText(m)).append("\n\n")
         }
-        pendingSaveText = sb.toString()
+        vm.pendingSaveText = sb.toString()
         createDoc.launch("chat.txt")
     }
 
@@ -455,15 +455,7 @@ class MainActivity : AppCompatActivity() {
 
     // ---- helpers -----------------------------------------------------------
 
-    private fun setBusy(b: Boolean) {
-        busy = b
-        binding.sendBtn.isEnabled = !b
-        binding.stopBtn.isEnabled = b
-    }
-
-    private fun setStatus(s: String) {
-        binding.statusText.text = s
-    }
+    private fun setStatus(s: String) = vm.setStatus(s)
 
     private fun scrollToEnd() {
         if (messages.isNotEmpty()) binding.chatList.scrollToPosition(messages.size - 1)

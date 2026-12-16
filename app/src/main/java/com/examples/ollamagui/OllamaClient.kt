@@ -102,11 +102,14 @@ class OllamaClient {
             val messages = JSONArray()
             if (params.history) {
                 for (m in history) {
-                    messages.put(
-                        JSONObject()
-                            .put("role", m.role)
-                            .put("content", m.content)
-                    )
+                    // A reply that failed or was stopped before any text has
+                    // nothing useful to resend.
+                    if (m.role == "assistant" && m.content.isEmpty()) continue
+                    val o = JSONObject()
+                        .put("role", m.role)
+                        .put("content", m.content)
+                    if (m.images.isNotEmpty()) o.put("images", JSONArray(m.images))
+                    messages.put(o)
                 }
             }
             val user = JSONObject()

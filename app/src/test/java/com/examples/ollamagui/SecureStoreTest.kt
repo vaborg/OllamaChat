@@ -2,6 +2,7 @@ package com.examples.ollamagui
 
 import android.content.SharedPreferences
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class SecureStoreTest {
@@ -49,6 +50,20 @@ class SecureStoreTest {
         SecureStore.loadFrom(prefs, normalized)
         assertEquals("https://ollama.com", normalized.host)
         assertEquals("/api/chat", normalized.endpoint)
+    }
+
+    @Test
+    fun saveWithoutKey_removesStoredKeyButKeepsTheRest() {
+        val prefs = FakeSharedPreferences()
+        SecureStore.saveTo(prefs, GenParams(apiKey = "old-key", model = "a"))
+
+        SecureStore.saveTo(prefs, GenParams(apiKey = "new-key", model = "b"), includeKey = false)
+
+        assertFalse(prefs.contains(SecureStore.KEY_API))
+        val loaded = GenParams()
+        SecureStore.loadFrom(prefs, loaded)
+        assertEquals("", loaded.apiKey)
+        assertEquals("b", loaded.model)
     }
 
     private class FakeSharedPreferences : SharedPreferences {

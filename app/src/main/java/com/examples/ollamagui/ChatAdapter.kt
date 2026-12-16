@@ -91,6 +91,23 @@ class ChatAdapter(private val items: List<ChatMessage>) :
             h.activity.visibility = View.GONE
         }
 
-        h.content.text = if (m.content.isEmpty() && m.streaming) "\u2026" else linkify(m.content)
+        val text = displayText(m)
+        h.content.text = if (text.isEmpty() && m.streaming) "\u2026" else linkify(text)
+    }
+
+    companion object {
+        /** Content plus the image note and error lines (UI and saved file only). */
+        fun displayText(m: ChatMessage): String {
+            val sb = StringBuilder(m.content)
+            if (m.images.isNotEmpty()) {
+                if (sb.isNotEmpty()) sb.append('\n')
+                sb.append("[${m.images.size} image(s) attached]")
+            }
+            if (m.error.isNotEmpty()) {
+                if (sb.isNotEmpty()) sb.append('\n')
+                sb.append(m.error)
+            }
+            return sb.toString()
+        }
     }
 }
