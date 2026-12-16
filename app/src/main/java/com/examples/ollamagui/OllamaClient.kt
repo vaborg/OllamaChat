@@ -27,7 +27,7 @@ sealed class Ev {
     data class Err(val message: String) : Ev()
 }
 
-class OllamaClient {
+class OllamaClient : ChatProvider {
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -48,11 +48,11 @@ class OllamaClient {
     private var cancelled = false
 
     /** True after Stop, until the next request starts. */
-    val isCancelled: Boolean get() = cancelled
+    override val isCancelled: Boolean get() = cancelled
 
     /** Abort the in-flight request, if any (wired to the Stop button). Also
      *  stops a web-tool round between HTTP calls. */
-    fun cancel() {
+    override fun cancel() {
         cancelled = true
         activeCall?.cancel()
     }
@@ -79,6 +79,16 @@ class OllamaClient {
             return out
         }
     }
+
+    override fun listModels(params: GenParams): List<String> =
+        listModels(params.host, params.apiKey)
+
+    override fun stream(
+        params: GenParams,
+        history: List<ChatMessage>,
+        userText: String,
+        images: List<ImageData>
+    ): Flow<Ev> = stream(params, buildBody(params, history, userText, images))
 
     /** Assemble the exact JSON body that will be POSTed. */
     fun buildBody(
@@ -280,7 +290,7 @@ class OllamaClient {
     /** One-shot, non-streaming /api/chat call that returns the reply text.
      *  Blocking: call from Dispatchers.IO. Stop ([cancel]) aborts it with an
      *  IOException. */
-    fun complete(params: GenParams, system: String, prompt: String): String {
+    override fun complete(params: GenParams, system: String, prompt: String): String {
         cancelled = false
         val body = completeBody(params, system, prompt)
         val req = Request.Builder()

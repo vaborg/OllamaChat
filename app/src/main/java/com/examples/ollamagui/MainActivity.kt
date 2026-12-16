@@ -38,7 +38,6 @@ class MainActivity : AppCompatActivity(), ChatUi {
     // Transcript, attachments and the running request live in the ViewModel,
     // so they survive rotation / dark-mode switch / split-screen.
     private lateinit var vm: ChatViewModel
-    private val client get() = vm.client
     private val messages get() = vm.messages
     private val pendingImages get() = vm.pendingImages
     private lateinit var adapter: ChatAdapter
@@ -199,7 +198,8 @@ class MainActivity : AppCompatActivity(), ChatUi {
         setStatus("Loading models\u2026")
         lifecycleScope.launch {
             val list = try {
-                withContext(Dispatchers.IO) { client.listModels(params.host, params.apiKey) }
+                val p = params.copy()
+                withContext(Dispatchers.IO) { vm.providerFor(p.activeProvider).listModels(p) }
             } catch (e: Exception) {
                 emptyList()
             }
@@ -232,18 +232,23 @@ class MainActivity : AppCompatActivity(), ChatUi {
             return
         }
 
+        vm.missingKeyText(params)?.let {
+            setStatus(it)
+            return
+        }
+
         params.model = model
         SecureStore.saveModel(this, params.activeProvider, params.model)
 
         val history = messages.toList()
         val images = pendingImages.toList()
-        val body = client.buildBody(params, history, text, images)
 
         // Images stay on the message so History can resend them; the adapter
         // shows the "[N image(s) attached]" note.
-        messages.add(ChatMessage("user", content = text, images = images))
+        val user = ChatMessage("user", content = text, images = images)
+        messages.add(user)
         val assistant = ChatMessage("assistant", streaming = true)
-        if (params.web && params.endpoint != "/api/chat") {
+        if (params.activeProvider == Provider.OLLAMA && params.web && params.endpoint != "/api/chat") {
             assistant.activity = WEB_NEEDS_CHAT   // sent without tools
         }
         messages.add(assistant)
@@ -256,11 +261,11 @@ class MainActivity : AppCompatActivity(), ChatUi {
 
         // Snapshot: Parameters/Config dialogs may edit `params` while a
         // multi-round web search is still running.
-        vm.startStream(params.copy(), body, assistant, idx)
+        vm.startStream(params.copy(), history, user, assistant, idx)
     }
 
     private fun stop() {
-        client.cancel()
+        vm.cancelAll()
         setStatus("Stopping\u2026")
     }
 

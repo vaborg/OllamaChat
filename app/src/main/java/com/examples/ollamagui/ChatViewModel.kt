@@ -27,8 +27,26 @@ interface ChatUi {
  *  is closed for good, onCleared() aborts the HTTP call. */
 class ChatViewModel : ViewModel() {
 
-    val client = OllamaClient()
+    private val ollama = OllamaClient()
     val github = GitHubClient()
+
+    /** The chat service for [p]. */
+    fun providerFor(p: Provider): ChatProvider = when (p) {
+        Provider.OLLAMA -> ollama
+        else -> ollama   // replaced as Gemini / Claude clients are added
+    }
+
+    /** Stop button: whichever provider is running. */
+    fun cancelAll() {
+        Provider.values().map { providerFor(it) }.toSet().forEach { it.cancel() }
+    }
+
+    /** Status text if [params]' provider needs a key that is missing, else null. */
+    fun missingKeyText(params: GenParams): String? {
+        val p = params.activeProvider
+        return if (p != Provider.OLLAMA && params.activeKey.isBlank())
+            "${p.label} needs an API key (Config)" else null
+    }
     val messages = ArrayList<ChatMessage>()
     val pendingImages = ArrayList<ImageData>()
     var pendingSaveText = ""
@@ -57,12 +75,31 @@ class ChatViewModel : ViewModel() {
         ui?.busyChanged(b)
     }
 
-    /** Stream the reply into [assistant] (at [idx] in [messages]). */
-    fun startStream(params: GenParams, body: String, assistant: ChatMessage, idx: Int) {
+    /** Stream the reply to [user] into [assistant] (at [idx] in [messages]);
+     *  [history] is the chat before [user]. For Claude/Gemini, images that
+     *  provider can't take are first converted in place (ImageConvert), so the
+     *  safe copy is what History resends later. */
+    fun startStream(
+        params: GenParams,
+        history: List<ChatMessage>,
+        user: ChatMessage,
+        assistant: ChatMessage,
+        idx: Int
+    ) {
         setBusy(true)
+        val provider = providerFor(params.activeProvider)
         scope.launch {
             try {
-                client.stream(params, body).collect { ev ->
+                if (params.activeProvider != Provider.OLLAMA &&
+                    messages.any { m -> m.images.isNotEmpty() }
+                ) {
+                    val all = messages.toList()
+                    val converted = withContext(Dispatchers.IO) {
+                        all.map { m -> m.images.map { ImageConvert.toSafe(it) } }
+                    }
+                    all.forEachIndexed { i, m -> m.images = converted[i] }
+                }
+                provider.stream(params, history, user.content, user.images).collect { ev ->
                     when (ev) {
                         is Ev.ThinkStart -> assistant.expanded = true
                         is Ev.Think -> {
@@ -121,8 +158,10 @@ class ChatViewModel : ViewModel() {
             setStatus("Nothing to summarize")
             return
         }
+        missingKeyText(params)?.let { setStatus(it); return }
         val cfg = checkGitHub(gh) ?: return
         val model = cfg.model.trim().ifEmpty { params.model }
+        val provider = providerFor(params.activeProvider)
         val prompt = Summary.prompt(Summary.transcript(messages))
         setBusy(true)
         setStatus("Summarizing…")
@@ -130,7 +169,7 @@ class ChatViewModel : ViewModel() {
             var summarizing = true   // only this phase can be stopped with Stop
             try {
                 val reply = withContext(Dispatchers.IO) {
-                    client.complete(
+                    provider.complete(
                         params.copy(model = model, stream = false, think = false),
                         Summary.INSTRUCTIONS, prompt
                     )
@@ -155,7 +194,7 @@ class ChatViewModel : ViewModel() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                setStatus(failText(e, stoppable = summarizing))
+                setStatus(failText(e, if (summarizing) provider else null))
             } finally {
                 setBusy(false)
             }
@@ -194,11 +233,11 @@ class ChatViewModel : ViewModel() {
         }
     }
 
-    /** [stoppable]: the failure came from the Ollama call, which Stop can
-     *  abort. Elsewhere a Stop pressed earlier must not mask a real error. */
-    private fun failText(e: Exception, stoppable: Boolean = false): String =
+    /** [stopper]: the provider whose call failed, when Stop could have
+     *  aborted it. Elsewhere a Stop pressed earlier must not mask a real error. */
+    private fun failText(e: Exception, stopper: ChatProvider? = null): String =
         if (e is GitHubException) e.message ?: "GitHub error"
-        else if (stoppable && e is IOException && client.isCancelled) "Stopped"
+        else if (stopper != null && e is IOException && stopper.isCancelled) "Stopped"
         else "Error: ${e.message ?: e.toString()}"
 
     /** Redraw at most every REFRESH_MS while tokens stream in: rebinding (and
@@ -218,7 +257,7 @@ class ChatViewModel : ViewModel() {
     }
 
     override fun onCleared() {
-        client.cancel()   // unblocks the OkHttp read; cancelling the coroutine alone would not
+        cancelAll()   // unblocks the HTTP read; cancelling the coroutine alone would not
         scope.cancel()
         ui = null
     }
